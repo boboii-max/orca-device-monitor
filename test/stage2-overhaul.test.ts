@@ -10,7 +10,7 @@ import { detailDynInner } from '../src/panel/render.ts'
 import { S } from '../src/panel/state.ts'
 import type { HostView } from '../src/shared/types.ts'
 
-test('exportPrefsJson & importPrefsJson: cross-machine rebinding via hostname and SSH alias + defensive guards', () => {
+test('exportPrefsJson & importPrefsJson: cross-machine rebinding via hostname and display name + defensive guards', () => {
   let prefs = defaultPrefs()
   prefs = setPath(prefs, 'display.tempUnit', 'F')
   prefs = setPath(prefs, 'alerts.enabled', true)
@@ -20,28 +20,27 @@ test('exportPrefsJson & importPrefsJson: cross-machine rebinding via hostname an
   prefs.hosts.pinnedIds = ['runtime:env-old-1']
   prefs.hosts.hiddenIds = ['ssh:opaque-old-2']
   prefs.hosts.overrides = {
-    'runtime:env-old-1': { alias: '训练主节点', sshHost: 'gpu-box' },
+    'runtime:env-old-1': { alias: '训练主节点' },
     'ssh:opaque-old-2': { alias: '备份机' },
     'runtime:missing-host': { alias: '离线旧机' }
   }
-  prefs.hosts.customSshHosts = [{ id: 'custom:lab', alias: 'Lab', sshHost: 'lab.internal' }]
 
   const machineAHosts = [
     { id: 'local', name: 'MacBook Pro' },
-    { id: 'runtime:env-old-1', name: 'ubuntu-gpu', sshHost: 'gpu-box', info: { hostname: 'ubuntu-gpu-01' } },
+    { id: 'runtime:env-old-1', name: 'ubuntu-gpu', info: { hostname: 'ubuntu-gpu-01' } },
     { id: 'ssh:opaque-old-2', name: 'backup-server', info: { hostname: 'backup-node' } }
   ]
 
   const exported = exportPrefsJson(prefs, machineAHosts, 1_750_000_000_000)
   const parsed = JSON.parse(exported) as { schema: string; hostHints: Record<string, unknown> }
-  assert.equal(parsed.schema, 'vitals.prefs.v1')
+  assert.equal(parsed.schema, 'monitor.prefs.v1')
   assert.ok(parsed.hostHints['runtime:env-old-1'])
   assert.equal(parsed.hostHints['local'], undefined)
 
   // Import onto Machine B where the same physical servers have brand-new opaque IDs!
   const machineBHosts = [
     { id: 'local', name: 'Mac Studio' },
-    { id: 'runtime:env-new-999', name: 'ubuntu-gpu', sshHost: 'gpu-box', info: { hostname: 'ubuntu-gpu-01' } },
+    { id: 'runtime:env-new-999', name: 'ubuntu-gpu', info: { hostname: 'ubuntu-gpu-01' } },
     { id: 'ssh:opaque-new-888', name: 'other-name', info: { hostname: 'backup-node' } }
   ]
   const res = importPrefsJson(exported, machineBHosts)
@@ -54,7 +53,7 @@ test('exportPrefsJson & importPrefsJson: cross-machine rebinding via hostname an
   assert.deepEqual(res.prefs.hosts.pinnedIds, ['runtime:env-new-999'])
   assert.deepEqual(res.prefs.hosts.hiddenIds, ['ssh:opaque-new-888'])
   assert.deepEqual(res.prefs.hosts.order, ['local', 'runtime:env-new-999', 'ssh:opaque-new-888', 'custom:lab'])
-  assert.deepEqual(res.prefs.hosts.overrides['runtime:env-new-999'], { alias: '训练主节点', sshHost: 'gpu-box' })
+  assert.deepEqual(res.prefs.hosts.overrides['runtime:env-new-999'], { alias: '训练主节点' })
   assert.deepEqual(res.prefs.hosts.overrides['ssh:opaque-new-888'], { alias: '备份机' })
   // Unmatched override is preserved intact so nothing is silently lost
   assert.deepEqual(res.prefs.hosts.overrides['runtime:missing-host'], { alias: '离线旧机' })
@@ -189,8 +188,6 @@ test('render detailDynInner: omits .dm-mgpu for single GPU and renders clean per
     period: 15,
     retryInSec: null,
     error: null,
-    custom: false,
-    sshHost: 'gpu-srv',
     info: { osLabel: 'Ubuntu 24.04', cpuModel: 'EPYC', cores: 32 },
     caps: {
       os: 'linux',

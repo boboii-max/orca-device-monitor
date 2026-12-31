@@ -1,7 +1,7 @@
 // HTML for every part of the panel. Pure functions of the panel state that return strings; the
 // caller diffs them into the DOM. Every dynamic value goes through `esc`.
 
-import { capStr, clamp, clockStr, diskUsageStr, f1, GIB, hhmmStr, memUsageStr, memUsedShortStr, pct, rateStr, tempStr } from '../shared/format.ts'
+import { capStr, clamp, clockStr, diskUsageStr, f1, GIB, hhmmStr, memUsageStr, memUsedShortStr, pairedCpuPct, pct, rateStr, tempStr } from '../shared/format.ts'
 import {
   activeAgents,
   attention,
@@ -81,6 +81,7 @@ function metricStrokeColor(metric: SparkMetric, sev: Sev): string {
   if (metric === 'mem') return 'var(--dm-info)'
   if (metric === 'gpu') return 'var(--dm-heat)'
   if (metric === 'net') return 'var(--dm-ok)'
+  if (metric === 'tx') return 'var(--dm-info)'
   return 'var(--dm-cpu-line)'
 }
 
@@ -104,10 +105,11 @@ function metricValueOf(p: HistPoint, metric: SparkMetric): number | null {
 function liveMetricValue(h: HostView, metric: SparkMetric): number | null {
   const m = h.metrics
   if (!m) return null
-  if (metric === 'cpu') return m.cpu
+  if (metric === 'cpu') return h.status === 'basic' ? m.orcaCpu ?? null : m.cpu
   if (metric === 'mem') return memPct(h)
   if (metric === 'gpu') return m.gpu && !m.gpu.paused ? m.gpu.util : null
-  if (metric === 'net') return m.net ? m.net.rxBps : null
+  if (metric === 'net') return m.net?.rxBps ?? null
+  if (metric === 'tx') return m.net?.txBps ?? null
   return null
 }
 
@@ -130,11 +132,13 @@ function computeSparkData(h: HostView, metric: SparkMetric, tall: boolean): Spar
   // Cold-start X-axis scaling: spread early points cleanly across the width instead of bunching at the right edge.
   const spanMs =
     inWin.length >= 2
-      ? Math.min(winMs, Math.max(60_000, inWin[inWin.length - 1].t - inWin[0].t))
+      ? Math.min(winMs, Math.max(1_000, now - inWin[0].t))
       : winMs
   const t0 = now - spanMs
   const pts = inWin.filter((p) => p.t >= t0 - 15_000)
-  const maxVal = metric === 'net' ? Math.max(...pts.map((p) => p.v), 1024) : 100
+  const peak = Math.max(0, ...pts.map((p) => p.v))
+  const maxVal = metric === 'net' || metric === 'tx' ? Math.max(peak, 1024)
+    : metric === 'cpu' && h.status === 'basic' ? Math.max(0.1, peak * 1.1) : 100
   const sev = liveMetricSev(h, metric)
   const color = metricStrokeColor(metric, sev)
 
@@ -185,18 +189,19 @@ function gpuTempPill(h: HostView): string {
 /** Renders the readout inside a dynamic metric tile (live by default; historical `HH:MM · val` on hover). */
 export function sparkValInner(h: HostView, metric: SparkMetric, tall = false): string {
   const data = computeSparkData(h, metric, tall)
+  const formatPct = metric === 'cpu' && h.status === 'basic' ? pairedCpuPct : pct
   if (data.hovered) {
-    const valStr = metric === 'net' ? netStr(data.hovered.v) : `${Math.round(data.hovered.v)}%`
+    const valStr = metric === 'net' || metric === 'tx' ? netStr(data.hovered.v) : formatPct(data.hovered.v)
     return `<span class="dm-hov-t num">${hhmmStr(data.hovered.t)}</span><span class="dm-hov-sep">·</span><span class="dm-hov-v num">${esc(valStr)}</span>`
   }
   const lv = liveMetricValue(h, metric)
-  if (metric === 'net') {
+  if (metric === 'net' || metric === 'tx') {
     if (lv == null) return `<span class="dim">—</span>`
     const [n, u = ''] = netStr(lv).split(' ')
-    return `<span class="dm-live-v num">↓ ${esc(n)}<small>${esc(u)}</small></span>`
+    return `<span class="dm-live-v num">${metric === 'net' ? '↓' : '↑'} ${esc(n)}<small>${esc(u)}</small></span>`
   }
   const sev = liveMetricSev(h, metric)
-  return `<span class="dm-live-v num sev-${sev}">${lv == null ? '—' : Math.round(lv)}${lv == null ? '' : '<small>%</small>'}</span>`
+  return `<span class="dm-live-v num sev-${sev}">${lv == null ? '—' : esc(formatPct(lv).slice(0, -1))}${lv == null ? '' : '<small>%</small>'}</span>`
 }
 
 /** Renders the SVG curve + soft vertical gradient area fill + baseline (zero overlapping window label). */
@@ -253,10 +258,11 @@ export function topbar(): string {
   const left =
     view === 'detail'
       ? `<div class="dm-brand"><button class="dm-back-btn" type="button" data-act="back-overview">${ic('back', 14)}<span>${L('返回', 'Back')}</span></button></div>`
-      : `<div class="dm-brand"><span class="dm-brand-badge" aria-hidden="true">${ic('mark', 16)}</span><span class="t"><b class="ellip">Vitals</b>${visible().length >= 2 ? `<small class="ellip" id="dm-fleet">${fleetLine()}</small>` : ''}</span></div>`
+      : `<div class="dm-brand"><span class="dm-brand-badge" aria-hidden="true">${ic('mark', 16)}</span><span class="t"><b class="ellip">Monitor</b>${visible().length >= 2 ? `<small class="ellip" id="dm-fleet">${fleetLine()}</small>` : ''}</span></div>`
   return `<header class="dm-top ${view === 'detail' ? 'is-detail' : ''}"><div class="dm-top-in">
     ${left}
     ${liveBadge}
+    ${S.hosts.some((h) => h.kind === 'local' && h.caps.os === 'win32') ? `<button class="dm-ib round" type="button" data-act="hud" title="${L('切换悬浮监视器', 'Toggle Floating HUD')}" aria-label="${L('切换悬浮监视器', 'Toggle Floating HUD')}">${ic('window', 14)}</button>` : ''}
     <button class="dm-ib round" type="button" data-act="refresh" title="${L('立即刷新', 'Refresh now')}" aria-label="${L('立即刷新', 'Refresh now')}">${ic('refresh', 14)}</button>
     <button class="dm-ib round" type="button" data-act="drawer" title="${L('设置', 'Settings')}" aria-label="${L('设置', 'Settings')}" aria-expanded="${S.ui.drawerOpen}">${ic('sliders', 14)}</button>
   </div></header>`
@@ -296,43 +302,24 @@ export function noticeInner(): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Shared host badges, specs & inline SSH bind
-
-const isSshTransport = (h: HostView): boolean =>
-  h.caps.transport === 'ssh-persistent' || h.caps.transport === 'ssh-controlmaster' || h.caps.transport === 'ssh-direct'
-
+// Host identity and current sampling cadence
 function hostBadge(h: HostView, skipDown = false): string {
   if (h.status === 'offline') return skipDown ? '' : `<span class="tag crit">${L('离线', 'Offline')}</span>`
   if (h.status === 'auth') return skipDown ? '' : `<span class="tag crit">${L('鉴权失败', 'Auth failed')}</span>`
-  if (h.status === 'basic') return `<span class="tag warn">${L('基础模式', 'Basic')}</span>`
+  if (h.status === 'basic') return `<span class="tag">${L('已配对', 'Paired')}</span>`
   const q = h.metrics?.mem?.quota
   if (q === 'cgroup') return `<span class="tag">${L(`容器 ${Math.round(memTotalG(h))}G`, `Container ${Math.round(memTotalG(h))}G`)}</span>`
   if (q === 'wsl') return `<span class="tag">WSL2 ${Math.round(memTotalG(h))}G</span>`
   return ''
 }
 
-export function sshTimingTitle(h: HostView): string {
-  const rtt = h.metrics?.rttMs
-  if (rtt == null) return ''
-  const r = Math.round(rtt)
-  const sample = h.metrics?.sampleMs
-  if (sample == null) return L(`SSH 采样 ${r} ms`, `SSH sample ${r} ms`)
-  const s = Math.round(sample)
-  return L(`SSH 往返 ${r} ms · 采样 ${s} ms`, `SSH RTT ${r} ms · Sample ${s} ms`)
-}
-
 function overviewRightPill(h: HostView): string {
   if (h.status === 'offline') return `<span class="dm-pill crit">${L('离线', 'Offline')}</span>`
   if (h.status === 'auth') return `<span class="dm-pill crit">${L('鉴权失败', 'Auth failed')}</span>`
   if (h.status === 'probing') return `<span class="dm-pill">${L('探测中', 'Probing')}</span>`
-  const rtt = h.metrics?.rttMs
-  if (isSshTransport(h)) {
-    const tip = sshTimingTitle(h)
-    return `<span class="dm-pill" data-transport="ssh"${tip ? ` title="${esc(tip)}"` : ''}>${rtt != null ? `SSH · ${Math.round(rtt)} ms` : 'SSH'}</span>`
-  }
-  if (h.caps.transport === 'orca-basic' || h.status === 'basic') {
-    const lbl = L('基础', 'Basic')
-    return `<span class="dm-pill" data-transport="basic">${rtt != null ? `${lbl} · ${Math.round(rtt)} ms` : lbl}</span>`
+  if (h.kind === 'paired' || h.kind === 'local') {
+    const label = h.kind === 'local' ? L('本机', 'Local') : L('已配对', 'Paired')
+    return `<span class="dm-pill" data-transport="${h.kind}">${label}</span>`
   }
   if (h.caps.transport === 'wsl-exec') {
     return `<span class="dm-pill" data-transport="wsl">WSL</span>`
@@ -353,21 +340,14 @@ function overviewSpecLine(h: HostView): string {
 }
 
 function detailSpecLine(h: HostView): string {
-  const live = h.status === 'full' || h.status === 'basic'
   const spec: string[] = []
   const info = h.info
   if (info?.osLabel) spec.push(esc(info.osLabel))
   if (info?.chipLabel) spec.push(esc(info.chipLabel))
   if (info?.cores) spec.push(esc(L(`${info.cores} 核`, `${info.cores} cores`)))
   if (memTotalG(h)) spec.push(`${Math.round(memTotalG(h))}G`)
-  if (isSshTransport(h)) {
-    const tip = live ? sshTimingTitle(h) : ''
-    const lbl = live && h.metrics?.rttMs != null ? `SSH ${Math.round(h.metrics.rttMs)} ms` : 'SSH'
-    spec.push(tip ? `<span title="${esc(tip)}">${lbl}</span>` : lbl)
-  } else if (h.caps.transport === 'orca-basic' || h.status === 'basic') {
-    const lbl = L('基础', 'Basic')
-    spec.push(live && h.metrics?.rttMs != null ? `${lbl} ${Math.round(h.metrics.rttMs)} ms` : lbl)
-  } else if (h.caps.transport === 'wsl-exec') {
+  if (h.period) spec.push(L(`每 ${h.period} 秒刷新`, `Every ${h.period}s`))
+  if (h.caps.transport === 'wsl-exec') {
     spec.push('WSL')
   } else if (h.kind === 'local' && h.metrics?.uptimeSec) {
     spec.push(esc(upShort(L, h.metrics.uptimeSec)))
@@ -381,31 +361,6 @@ function targetWorkspaceId(h: HostView): string | null {
   if (ag?.workspaceId) return ag.workspaceId
   const running = h.workspaces.find((w) => w.state && w.state !== 'inactive' && w.state !== 'archived' && w.state !== 'closed')
   return running?.id ?? null
-}
-
-function defaultBindCandidate(h: HostView): string {
-  const draft = S.ui.bindDraft[h.id]
-  if (draft != null) return draft
-  const ov = hostOverrideOf(S.prefs, h)?.sshHost
-  if (ov) return ov
-  const lower = h.name.toLowerCase()
-  const matched = S.sshCandidates.find((c) => c.toLowerCase() === lower)
-  return matched ?? S.sshCandidates[0] ?? ''
-}
-
-function basicBindStrip(h: HostView): string {
-  if (h.status !== 'basic') return ''
-  const cands = S.sshCandidates
-  const val = defaultBindCandidate(h)
-  const err = S.ui.testResult[h.id] && !S.ui.testResult[h.id].ok && !S.ui.testResult[h.id].busy ? S.ui.testResult[h.id].t : ''
-  const picker = cands.length
-    ? `<select class="sel bind-sel" data-bind-pick="${esc(h.id)}" aria-label="${L('选择 SSH 别名', 'Choose SSH alias')}">${cands.map((c) => `<option value="${esc(c)}" ${c === val ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`
-    : `<input class="field-in bind-in" data-bind-input="${esc(h.id)}" value="${esc(val)}" placeholder="${L('SSH 别名或 user@host', 'SSH alias or user@host')}" aria-label="SSH">`
-  return `<div class="dm-basic-bar" data-stop-card="1">
-    <span class="bb-txt">${statusDot(h)}<span>${L('在线 · 基础模式，绑定 SSH 解锁完整指标', 'Online · Basic mode, bind SSH for full metrics')}</span></span>
-    <span class="bb-act">${picker}<button class="mini-btn pri" type="button" data-act="bind-go" data-id="${esc(h.id)}" ${S.ui.probing ? 'disabled' : ''}>${S.ui.probing ? L('绑定中…', 'Binding…') : L('绑定 SSH', 'Bind SSH')}</button></span>
-    ${err ? `<div class="err-line">${esc(err)}</div>` : ''}
-  </div>`
 }
 
 function batteryMetaText(b: NonNullable<HostView['metrics']>['battery']): string {
@@ -439,7 +394,7 @@ export function overviewCard(h: HostView): string {
   if (down || h.status === 'probing' || !m) {
     const msg =
       h.status === 'auth'
-        ? L('SSH 鉴权失败，已停止重试', 'SSH authentication failed; retries stopped')
+        ? L('鉴权失败，已停止重试', 'Authentication failed. Retries paused.')
         : h.status === 'offline'
           ? `${L('离线', 'Offline')}${h.lastSeen ? ` · ${L('上次在线', 'last seen')} ${agoStr(L, Date.now() - h.lastSeen)}` : ''}`
           : L('正在探测设备与传感器…', 'Probing device and sensors…')
@@ -449,6 +404,11 @@ export function overviewCard(h: HostView): string {
         : ''
     body = `<div class="dm-card-state ${down ? 'crit' : ''}"><span class="ellip">${esc(msg)}</span>${actBtn}</div>`
   } else if (h.status === 'basic') {
+    const cpuTile = `<div class="dm-tile" data-k="cpu">
+      <div class="dm-tile-top"><span class="dm-tile-lb">${ic('cpu', 12)}${L('Orca 进程 CPU', 'Orca CPU')}</span></div>
+      <div class="dm-tile-val" data-spark-val="${esc(h.id)}:cpu">${sparkValInner(h, 'cpu', false)}</div>
+      ${sparkWrap(h, 'cpu', false)}
+    </div>`
     const memTile = m.mem
       ? `<div class="dm-tile" data-k="mem">
           <div class="dm-tile-top">
@@ -459,8 +419,7 @@ export function overviewCard(h: HostView): string {
           ${sparkWrap(h, 'mem', false)}
         </div>`
       : ''
-    const loadInfo = m.load ? `<div class="dm-basic-meta num">${L('负载', 'Load')} <b>${m.load[0].toFixed(2)}</b></div>` : ''
-    body = `<div class="dm-dyn-grid" data-cols="1">${memTile}</div>${loadInfo}${basicBindStrip(h)}`
+    body = `<div class="dm-dyn-grid" data-cols="2">${cpuTile}${memTile}</div>`
   } else {
     // Category 1: Dynamic fluctuating metrics (CPU / Memory / optional GPU) — forced single row
     const dt = diskTemp(h)
@@ -529,7 +488,7 @@ export function overviewCard(h: HostView): string {
           : ''
       const freeStr = capStr(d.availBytes, true)
       statics.push(`<div class="dm-cap-row" data-k="disk">
-        <span class="dm-cap-lb">${ic('disk', 12)}<span>${L('磁盘', 'Disk')}</span></span>
+        <span class="dm-cap-lb">${ic('disk', 12)}<span>${L('磁盘', 'Disk')}${/^[a-z]:$/i.test(d.mount) ? ' ' + esc(d.mount) : ''}</span></span>
         ${capBar(dp, dSev)}
         <span class="dm-cap-val num"><b class="sev-${dSev}">${Math.round(dp)}%</b> · <span class="dm-free-full">${L(`剩 ${freeStr}`, `${freeStr} free`)}</span><span class="dm-free-short">${freeStr}</span>${dTempHtml}</span>
       </div>`)
@@ -607,7 +566,7 @@ export function overviewListInner(): string {
           s += `<div class="c span ${isDown(h) ? 'sev-crit' : ''}" role="cell" style="grid-column:span ${spanN}">${esc(downTxt)}</div>`
         } else if (h.status === 'basic') {
           const mp = memPct(h)
-          s += compactCell('—', 'ok', true)
+          s += compactCell('—', 'ok', true, L('整机 CPU 不可用', 'System CPU unavailable') + ' · Orca CPU ' + pairedCpuPct(m.orcaCpu ?? null))
           s += compactCell(pct(mp), sevOf(S.prefs, 'memory', mp))
           if (showDisk) s += compactCell('—', 'ok', true)
           s += compactCell('—', 'ok', true)
@@ -666,7 +625,7 @@ export function detailHeadInner(h: HostView): string {
   const pinOn = S.prefs.hosts.pinnedIds.includes(h.id)
   const fx = focus ? `<span class="fx" title="${L('当前聚焦设备', 'Active focused device')}" aria-label="${L('当前聚焦', 'Focused')}">${ic('focus', 13)}</span>` : ''
   const wsId = targetWorkspaceId(h)
-  const lockBtn = S.statusBarSupported
+  const lockBtn = S.statusBarSupported && !S.prefs.statusBar.multi
     ? `<button class="dm-ib sq" type="button" data-act="lock-sb" data-id="${esc(h.id)}" aria-pressed="${lockOn}" title="${lockOn ? L('取消锁定底部状态栏', 'Unlock status bar tracking') : L('锁定到底部状态栏跟踪此设备', 'Lock status bar to this device')}" aria-label="${lockOn ? L('取消锁定状态栏', 'Unlock status bar') : L('锁定到底部状态栏', 'Lock to status bar')}">${ic('pin', 14)}</button>`
     : ''
   const secondBtn = wsId
@@ -678,8 +637,7 @@ export function detailHeadInner(h: HostView): string {
       </div>
       <div class="dm-detail-acts">${lockBtn}${secondBtn}</div>
     </div>
-    <div class="l2 ellip">${detailSpecLine(h)}</div>
-    ${basicBindStrip(h)}`
+    <div class="l2 ellip">${detailSpecLine(h)}</div>`
 }
 
 export function detailDynInner(h: HostView): string {
@@ -689,20 +647,21 @@ export function detailDynInner(h: HostView): string {
   const cores = h.info?.cores ?? 0
 
   if (h.status === 'basic') {
+    const rows = (v.worktreeCpu ?? []).map((row) => ({ ...row, name: h.workspaces.find((w) => w.id === row.id)?.name }))
+      .filter((row) => row.name && row.cpu > 0).sort((a, b) => b.cpu - a.cpu).slice(0, 3)
+    cards.push(`<div class="dm-dcard" data-k="cpu">
+      <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('cpu', 13)}Orca CPU</span></div>
+      <div class="dm-dcard-val" data-spark-val="${esc(h.id)}:cpu">${sparkValInner(h, 'cpu', true)}</div>
+      ${sparkWrap(h, 'cpu', true)}
+      <div class="dm-dcard-sub">${L('Orca 及托管终端的 CPU 占用估算', 'Estimated usage by Orca and managed terminals')}</div>
+      ${rows.map((r) => `<div class="dm-dcard-sub ellip">${esc(r.name)} · ${esc(pairedCpuPct(r.cpu))}</div>`).join('')}
+    </div>`)
     if (v.mem) {
       cards.push(`<div class="dm-dcard" data-k="mem">
         <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('mem', 13)}${L('内存', 'Memory')}</span><span class="dm-dcard-aux num">${memUsageStr(v.mem.usedBytes, v.mem.totalBytes)}</span></div>
         <div class="dm-dcard-val" data-spark-val="${esc(h.id)}:mem">${sparkValInner(h, 'mem', true)}</div>
         ${sparkWrap(h, 'mem', true)}
-        <div class="dm-dcard-sub">${L('基础模式仅采集内存与负载', 'Basic mode reports memory and load only')}</div>
-      </div>`)
-    }
-    if (v.load) {
-      const lv = v.load[0]
-      cards.push(`<div class="dm-dcard" data-k="load">
-        <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('activity', 13)}${L('系统负载', 'Load average')}</span><span class="dm-dcard-aux num">${L(`${cores} 核`, `${cores} cores`)}</span></div>
-        <div class="dm-dcard-val"><span class="dm-live-v num ${S.prefs.alerts.enabled && cores && lv > cores ? 'sev-warn' : ''}">${lv.toFixed(2)}</span></div>
-        <div class="dm-dcard-sub num">1m ${v.load[0].toFixed(2)} · 5m ${v.load[1].toFixed(2)} · 15m ${v.load[2].toFixed(2)}</div>
+        <div class="dm-dcard-sub">${L('整机内存', 'System memory')}</div>
       </div>`)
     }
     return cards.join('')
@@ -726,7 +685,7 @@ export function detailDynInner(h: HostView): string {
     const tail = mem.quota === 'wsl' ? L('WSL2 配额', 'WSL2 limit') : mem.quota === 'cgroup' ? L('容器配额', 'container limit') : swap != null ? `Swap <b class="num ${S.prefs.alerts.enabled && swap > 10 ? 'sev-warn' : ''}">${swap}%</b>` : ''
     const sub = `<b class="num">${f1(mem.usedBytes / GIB)} / ${Math.round(mem.totalBytes / GIB)}G</b>${tail ? ` · ${tail}` : ''}`
     cards.push(`<div class="dm-dcard" data-k="mem">
-      <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('mem', 13)}${L('内存', 'Memory')}</span><span class="dm-dcard-aux num">${memUsageStr(mem.usedBytes, mem.totalBytes)}</span></div>
+      <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('mem', 13)}${L('内存', 'Memory')}</span></div>
       <div class="dm-dcard-val" data-spark-val="${esc(h.id)}:mem">${sparkValInner(h, 'mem', true)}</div>
       ${sparkWrap(h, 'mem', true)}
       <div class="dm-dcard-sub">${sub}</div>
@@ -785,28 +744,27 @@ export function detailDynInner(h: HostView): string {
     }
   }
 
-  // 4. Optional Network throughput (only when enabled in Settings)
-  if (S.prefs.metrics.network && v.net) {
-    cards.push(`<div class="dm-dcard" data-k="net">
-      <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('net', 13)}${L('网络', 'Network')}</span><span class="dm-dcard-aux num">${esc(v.net.iface)}</span></div>
-      <div class="dm-dcard-val" data-spark-val="${esc(h.id)}:net">${sparkValInner(h, 'net', true)}</div>
-      ${sparkWrap(h, 'net', true)}
-      <div class="dm-dcard-sub">↑ <b class="num">${netStr(v.net.txBps)}</b> · ${esc(v.net.iface)}</div>
-    </div>`)
-  }
-
   return cards.join('')
 }
 
 export function detailStaticInner(h: HostView): string {
   const v = h.metrics
-  if (!v || h.status !== 'full') return ''
+  if (!v) return ''
+  if (h.status === 'basic') {
+    return `<div class="dm-scope">${ic('link', 15)}<span>${L('配对可读取整机内存。整机 CPU、磁盘容量与网络速率不可用。', 'Pairing reports system memory. System CPU is unavailable. Disk capacity and network rates are unavailable.')}</span></div>`
+  }
+  if (h.status !== 'full') return ''
   const rows: string[] = []
   const dt = diskTemp(h)
   const bt = batteryTemp(h)
 
   // All real physical disk partitions (when panel disk toggle is enabled)
   if (S.prefs.metrics.disk && v.disks.length) {
+    const total = v.disks.reduce((sum, d) => sum + d.sizeBytes, 0)
+    const used = v.disks.reduce((sum, d) => sum + d.usedBytes, 0)
+    const usage = total ? Math.round(100 * used / total) : 0
+    rows.push(`<div class="dm-section-title"><b>${ic('disk', 14)}${L('硬盘使用量', 'Disk usage')}</b>
+      <span class="num">${L('已用', 'Used')} ${capStr(used)} / ${capStr(total)} · <strong>${usage}%</strong></span></div>`)
     v.disks.forEach((d, idx) => {
       const dp = diskPct(d)
       const dSev = sevOf(S.prefs, 'disk', effectiveDiskPct(d))
@@ -847,6 +805,14 @@ export function detailStaticInner(h: HostView): string {
     </div>`)
   }
 
+  if (v.net && (h.caps.os === 'win32' || S.prefs.metrics.network)) {
+    const plots = (['net', 'tx'] as const).map((key) => `<div class="dm-flow" data-k="${key}">
+      <div class="dm-dcard-lb">${key === 'net' ? L('下行', 'Download') : L('上行', 'Upload')}</div>
+      <div class="dm-dcard-val" data-spark-val="${esc(h.id)}:${key}">${sparkValInner(h, key, true)}</div>
+      ${sparkWrap(h, key, true)}</div>`).join('')
+    rows.push(`<div class="dm-traffic"><div class="dm-section-title"><b>${ic('net', 14)}${L('网络速率', 'Network')}</b>
+      <span class="ellip">${esc(v.net.iface)}</span></div><div class="dm-flow-grid">${plots}</div></div>`)
+  }
   return rows.join('')
 }
 
@@ -965,12 +931,12 @@ export function diagInner(h: HostView): string {
     if (!diag) return waiting()
     if (diag.error) return `<div class="empty-line sev-crit">${esc(diag.error)}</div>`
     const q = S.ui.procQuery.trim().toLowerCase()
-    let ps = (diag.procs ?? []).filter((p) => !q || p.name.toLowerCase().includes(q) || p.cmd.toLowerCase().includes(q))
+    let ps = (diag.procs ?? []).filter((p) => !q || p.name.toLowerCase().includes(q))
     ps = ps.slice().sort((a, b) => (S.ui.procSort === 'cpu' ? b.cpu - a.cpu : (Number.isFinite(b.rssMiB) ? b.rssMiB : -1) - (Number.isFinite(a.rssMiB) ? a.rssMiB : -1)))
     const total = ps.length
     ps = ps.slice(0, S.ui.procMore ? 15 : 8)
     let s = `<div class="ptab"><div class="h">${L('进程', 'Process')}</div><div class="h r">CPU</div><div class="h r">RSS</div>`
-    s += ps.map((p) => `<div class="pcell" title="${esc(p.cmd)}">${procIcon(p.name)}<span>${esc(p.name)}</span></div><div class="r num">${f1(p.cpu)}%</div><div class="r num">${memStr(p.rssMiB)}</div>`).join('')
+    s += ps.map((p) => `<div class="pcell" title="${esc(p.name)}">${procIcon(p.name)}<span>${esc(p.name)}</span></div><div class="r num">${f1(p.cpu)}%</div><div class="r num">${memStr(p.rssMiB)}</div>`).join('')
     s += '</div>'
     if (!ps.length) s += `<div class="empty-line">${L('没有匹配的进程', 'No matching process')}</div>`
     if (total > 8)
@@ -1017,8 +983,7 @@ export function stateBlock(h: HostView): string {
     return `<div class="dm-state crit" role="alert"><h3>${statusDot(h)}${L('离线', 'Offline')}${esc(seen)}</h3><p>${L(`连续采集失败，按 10s → 30s → 60s → 180s → 300s 退避重试${retry}。`, `Sampling failed repeatedly; retrying with 10s → 30s → 60s → 180s → 300s backoff${retry}.`)}</p>${code}<div class="acts"><button class="mini-btn pri" type="button" data-act="retry" data-id="${esc(h.id)}">${L('重试连接', 'Retry now')}</button><button class="mini-btn" type="button" data-act="drawer">${L('检查配置', 'Check config')}</button></div></div>`
   }
   if (h.status === 'auth') {
-    const toBasic = h.kind === 'paired' ? `<button class="mini-btn" type="button" data-act="to-basic" data-id="${esc(h.id)}">${L('暂用基础模式', 'Use basic mode')}</button>` : ''
-    return `<div class="dm-state crit" role="alert"><h3>${statusDot(h)}${L('SSH 鉴权失败', 'SSH authentication failed')}</h3><p>${L('密钥被拒绝，已停止自动重试。修复 ~/.ssh/config 或密钥后重新测试。', 'Key rejected; automatic retries stopped. Fix ~/.ssh/config or the key, then test again.')}</p>${code}<div class="acts"><button class="mini-btn pri" type="button" data-act="drawer">${L('检查 SSH 配置', 'Check SSH config')}</button><button class="mini-btn" type="button" data-act="retry" data-id="${esc(h.id)}">${L('重新测试', 'Test again')}</button>${toBasic}</div></div>`
+    return `<div class="dm-state crit" role="alert"><h3>${statusDot(h)}${L('鉴权失败', 'Authentication failed')}</h3>${code}<button class="mini-btn" type="button" data-act="retry" data-id="${esc(h.id)}">${L('重试', 'Retry')}</button></div>`
   }
   if (h.status === 'probing')
     return `<div class="dm-state"><h3>${statusDot(h)}${L('正在识别设备', 'Identifying device')}</h3><p>${L('正在检测系统环境与可用传感器，完成后自动展示指标。', 'Checking system environment and available sensors; metrics appear automatically.')}</p></div>`
@@ -1028,8 +993,7 @@ export function stateBlock(h: HostView): string {
 export function detailDynCount(h: HostView): number {
   const v = h.metrics
   if (!v) return 0
-  if (h.status === 'basic') return (v.mem ? 1 : 0) + (v.load ? 1 : 0)
-  return 1 + (v.mem ? 1 : 0) + (v.gpu ? 1 : 0) + (S.prefs.metrics.network && v.net ? 1 : 0)
+  return 1 + (v.mem ? 1 : 0) + (h.status === 'full' && v.gpu ? 1 : 0)
 }
 
 export function detailView(): string {
@@ -1041,7 +1005,7 @@ export function detailView(): string {
   if (live) {
     s += `<section class="dm-detail-dyn" id="dm-ddyn" data-cols="${detailDynCount(h)}" aria-label="${L('实时指标', 'Live metrics')}">${detailDynInner(h)}</section>`
     const staticHtml = detailStaticInner(h)
-    s += `<section class="dm-detail-static" id="dm-dstatic" ${staticHtml ? '' : 'hidden'} aria-label="${L('磁盘与电池', 'Disk and battery')}">${staticHtml}</section>`
+    s += `<section class="dm-detail-static" id="dm-dstatic" ${staticHtml ? '' : 'hidden'} aria-label="${L('设备资源', 'Device resources')}">${staticHtml}</section>`
   }
   if (h.status !== 'probing') s += `<div id="dm-agents">${agentsInner(h)}</div>`
   if (live) s += `<div id="dm-dock">${dockSec(h)}</div>`
@@ -1063,8 +1027,9 @@ const fdSel = (path: string, label: string, desc: string, opts: [string | number
 export function sbPreview(): string {
   if (!S.statusBarSupported) return ''
   const target = hostById(S.trackedId) ?? detailHost() ?? visible()[0] ?? null
-  const items = statusItems({ prefs: S.prefs, locale: S.locale, hosts: visible(), focusId: S.focusId, cadence: S.cadence, power: S.power, now: Date.now() }, target)
+  const items = statusItems({ prefs: S.prefs, locale: S.locale, hosts: S.hosts.filter((h) => !isHidden(S.prefs, h.id)), focusId: S.focusId, cadence: S.cadence, power: S.power, now: Date.now() }, target)
   if (!items.length) return `<div class="pv dim">${L('状态栏已关闭', 'Status bar off')}</div>`
+  if (items.length > 1) return `<div class="dm-preview-grid">${items.map((item) => `<div class="pv">${esc(item.text)}</div>`).join('')}</div>`
   const it = items[0]
   return `<div class="pv">${esc(it.text)}</div><div class="pc"><span>${esc(it.tooltip.split(' | ')[0])}</span><span class="num">${it.text.length}/64</span></div>`
 }
@@ -1073,77 +1038,20 @@ export function hostsSorted(): HostView[] {
   return sortedByUserOrder(S.prefs, S.hosts)
 }
 
-const transportLabel = (h: HostView) => {
-  const t = h.caps.transport
-  if (h.metrics?.mem?.quota === 'cgroup') return L('容器配额', 'container limit')
-  return t === 'native-local'
-    ? ''
-    : t === 'orca-basic'
-      ? L('基础模式', 'Basic')
-      : t === 'ssh-persistent'
-        ? L('SSH 常驻', 'SSH persistent')
-        : t === 'ssh-direct'
-          ? L('SSH 直连', 'SSH direct')
-          : t === 'wsl-exec'
-            ? 'WSL'
-            : L('SSH 复用', 'SSH shared')
-}
-
-function unboundSshCandidates(): string[] {
-  const used = new Set<string>()
-  for (const h of S.hosts) {
-    if (h.sshHost) used.add(h.sshHost)
-    if (h.id.startsWith('ssh:')) used.add(h.id.slice(4))
-  }
-  for (const ov of Object.values(S.prefs.hosts.overrides)) {
-    if (ov.sshHost) used.add(ov.sshHost)
-  }
-  for (const c of S.prefs.hosts.customSshHosts) {
-    used.add(c.sshHost)
-    used.add(c.alias)
-  }
-  return S.sshCandidates.filter((a) => !used.has(a))
-}
-
 export function hostListInner(): string {
   const list = hostsSorted()
   const shown = list.filter((h) => matches(h, S.ui.hostQuery))
   if (!shown.length) return `<div class="empty-line">${L('没有匹配的设备', 'No matching device')}</div>`
-  const cands = S.sshCandidates
   return shown
     .map((h) => {
       const hid = isHidden(S.prefs, h.id)
       const ov = hostOverrideOf(S.prefs, h) ?? {}
-      const res = S.ui.testResult[h.id]
-      const tl = transportLabel(h)
-      const sshVal = ov.sshHost ?? (h.custom ? (h.sshHost ?? '') : '')
-      const showSsh = h.kind !== 'local' && h.kind !== 'wsl'
-      const candSelect =
-        h.kind === 'paired' && cands.length
-          ? `<select class="sel hsel" data-host-ssh-pick="${esc(h.id)}" aria-label="${L('选择 ~/.ssh/config 别名', 'Choose ~/.ssh/config alias')}"><option value="">${L('选择 SSH 别名…', 'Select SSH alias…')}</option>${cands.map((c) => `<option value="${esc(c)}" ${c === sshVal ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`
-          : ''
-      const testLabel = res?.busy
-        ? L('测试中…', 'Testing…')
-        : h.kind === 'paired' && !sshVal
-          ? L('绑定并测试', 'Bind & test')
-          : L('测试', 'Test')
-      return `<div class="hrow ${hid ? 'hidden' : ''}">${statusDot(h)}<div class="hn"><b>${esc(alias(h))}</b><small class="num">${kindLabel(L, h.kind)}${tl ? ' · ' + tl : ''}</small></div>
-        <div class="ha"><button class="dm-ib" type="button" data-act="host-hide" data-id="${esc(h.id)}" aria-pressed="${hid}" aria-label="${hid ? L('取消隐藏', 'Show') : L('隐藏并停采', 'Hide & stop sampling')}">${ic(hid ? 'eyeoff' : 'eye', 13)}</button>${h.custom ? `<button class="dm-ib" type="button" data-act="host-del" data-id="${esc(h.id)}" title="${L('删除设备', 'Delete device')}" aria-label="${L('删除设备', 'Delete device')}">${ic('trash', 13)}</button>` : ''}</div>
-        <div class="hx" ${!showSsh ? 'style="grid-template-columns:minmax(0,1fr)"' : ''}><input class="field-in" data-host-alias="${esc(h.id)}" value="${esc(ov.alias ?? '')}" maxlength="24" placeholder="${L('别名', 'Alias')}" aria-label="${L('别名', 'Alias')}">${showSsh ? `<input class="field-in" data-host-ssh="${esc(h.id)}" value="${esc(sshVal)}" placeholder="${L('SSH 别名或 user@host', 'SSH alias or user@host')}" aria-label="SSH"><button class="mini-btn" type="button" data-act="host-test" data-id="${esc(h.id)}" ${res?.busy ? 'disabled' : ''}>${testLabel}</button>` : ''}</div>
-        ${candSelect ? `<div class="hpick">${candSelect}</div>` : ''}
-        ${res && !res.busy ? `<div class="res ${res.ok ? '' : 'sev-crit'}" style="${res.ok ? 'color:var(--dm-ok)' : ''}">${esc(res.t)}</div>` : ''}
+      return `<div class="hrow ${hid ? 'hidden' : ''}">${statusDot(h)}
+        <div class="hn"><b>${esc(h.name)}</b><small>${kindLabel(L, h.kind)} · ${statusWord(L, h.status)}</small></div>
+        <div class="ha"><input class="field-in" data-host-alias="${esc(h.id)}" value="${esc(ov.alias ?? '')}" maxlength="24" placeholder="${L('显示名称', 'Display name')}" aria-label="${L('显示名称', 'Display name')}">
+        <button class="dm-ib" type="button" data-act="host-hide" data-id="${esc(h.id)}" aria-pressed="${hid}" aria-label="${hid ? L('显示', 'Show') : L('隐藏并停采', 'Hide and stop sampling')}">${ic(hid ? 'eyeoff' : 'eye', 13)}</button></div>
       </div>`
-    })
-    .join('')
-}
-
-export function sshCandidatesSection(): string {
-  const cands = unboundSshCandidates()
-  if (!cands.length) return ''
-  return `<div class="dw-sub">${L('发现 ~/.ssh/config 主机（点击添加监控）', 'Found in ~/.ssh/config (click to add)')}</div><div class="cand-chips">${cands
-    .slice(0, 16)
-    .map((c) => `<button class="chip" type="button" data-act="ssh-add-cand" data-v="${esc(c)}">${ic('plus', 11)}${esc(c)}</button>`)
-    .join('')}</div>`
+    }).join('')
 }
 
 export function configMsgInner(): string {
@@ -1168,9 +1076,9 @@ export function drawerBody(): string {
     ['disk', L('磁盘', 'Disk')]
   ]
 
-  // 1. General (常规)
+  const windows = S.hosts.some((h) => h.kind === 'local' && h.caps.os === 'win32')
   const secGeneral = `<section class="dw-sec" data-sec="general">
-    <div class="dw-sec-h">${L('常规', 'General')}</div>
+    <div class="dw-sec-h">${L('采集与节能', 'Sampling and power')}</div>
     <div class="dw-group">
       ${fdSeg(
         'power.profile',
@@ -1189,17 +1097,21 @@ export function drawerBody(): string {
         ['1h', '1h'],
         ['6h', '6h']
       ])}
-      ${fdSeg('display.tempUnit', L('温度单位', 'Temperature unit'), '', [
-        ['C', '°C'],
-        ['F', '°F']
-      ])}
       ${fdSw(
         'alerts.enabled',
         L('异常告警', 'Threshold alerts'),
         L('开启后高温或高占用时显示高亮，并在状态栏自动提示', 'Highlight high load or temps and auto-alert in the status bar')
       )}
+      ${S.prefs.alerts.enabled ? `<div class="web-note">${L('警告 / 严重', 'Warning / Critical')} · CPU 75 / 90% · ${L('内存', 'Memory')} 80 / 92% · ${L('磁盘', 'Disk')} 80 / 90%</div>` : ''}
+    </div>
+  </section>`
+
+  const preferences = `<div class="dw-sub-h">${L('数据与语言', 'Data and language')}</div>
+    <div class="dw-group">
+      ${fdSeg('display.tempUnit', L('温度单位', 'Temperature unit'), '', [['C', '°C'], ['F', '°F']])}
+      <div class="fd"><div class="fl"><b>${L('语言', 'Language')}</b></div><span class="dim">${L('跟随 Orca · 简体中文', 'Follows Orca · English')}</span></div>
       <div class="fd">
-        <div class="fl"><b>${L('配置备份', 'Backup')}</b><small>${L('导出或导入 JSON 配置（跨机自动按主机名/SSH 匹配）', 'Export or import JSON (rebinds hosts across machines)')}</small></div>
+        <div class="fl"><b>${L('配置备份', 'Settings backup')}</b><small>${L('JSON 文件，仅保存偏好设置', 'Preferences only, in JSON')}</small></div>
         <div class="dm-cfg-acts">
           <button class="mini-btn" type="button" data-act="cfg-export">${L('导出', 'Export')}</button>
           <button class="mini-btn" type="button" data-act="cfg-import">${L('导入', 'Import')}</button>
@@ -1207,16 +1119,15 @@ export function drawerBody(): string {
         <input type="file" id="dm-import-file" accept=".json,application/json" hidden>
         <div id="dm-cfg-msg" style="grid-column:1/-1">${configMsgInner()}</div>
       </div>
-    </div>
-  </section>`
+    </div>`
 
   // 2. Display (显示) — two independent sub-groups: Status bar & Sidebar panel
   const subStatusBar = `<div class="dw-sub-wrap" data-sub="statusbar">
-    <div class="dw-sub-h">${L('底部状态栏', 'Status bar')}</div>
     ${noBar ? `<div class="web-note">${L('当前客户端不支持底部状态栏，以下设置只在桌面端生效。', 'This client has no status bar; these settings apply on desktop.')}</div>` : ''}
     <div class="dw-group">
       ${fdSw('statusBar.enabled', L('显示在状态栏', 'Show in status bar'), '', noBar)}
-      ${fdSeg(
+      ${fdSw('statusBar.multi', L('多机常驻', 'Show multiple devices'), L('本机和最多 5 台配对设备，关闭面板后仍刷新', 'Keep this machine and up to five paired devices active when the panel closes'), barOff)}
+      ${sb.multi ? '' : fdSeg(
         'statusBar.trackMode',
         L('跟踪设备', 'Tracked device'),
         '',
@@ -1226,7 +1137,7 @@ export function drawerBody(): string {
         ],
         barOff
       )}
-      ${sb.trackMode === 'pin-device' ? fdSel('statusBar.pinnedHostId', L('锁定目标', 'Locked device'), '', visHosts, barOff) : ''}
+      ${!sb.multi && sb.trackMode === 'pin-device' ? fdSel('statusBar.pinnedHostId', L('锁定目标', 'Locked device'), '', visHosts, barOff) : ''}
       <div class="fd stack ${barOff ? 'off' : ''}">
         <div class="fl">
           <b>${L('显示字段', 'Fields')}</b>
@@ -1239,7 +1150,7 @@ export function drawerBody(): string {
           )
           .join('')}</div>
       </div>
-      ${noBar ? '' : `<div class="fd stack preview-row"><div class="preview" id="dm-sbprev">${sbPreview()}</div></div>`}
+      ${noBar || barOff ? '' : `<div class="fd stack preview-row"><div class="preview" id="dm-sbprev">${sbPreview()}</div></div>`}
     </div>
   </div>`
 
@@ -1251,15 +1162,17 @@ export function drawerBody(): string {
         ['compact', L('紧凑列表', 'Compact list')]
       ])}
       ${fdSw('metrics.disk', L('磁盘容量', 'Disk capacity'), L('在一览与详情中展示磁盘余量与盘温', 'Show disk capacity and drive temp in Overview & Detail'))}
-      ${fdSw('metrics.network', L('网络速率', 'Network rate'), L('在详情页展示实时下载与上传速率', 'Show live download and upload rates on Detail'))}
+      ${windows ? '' : fdSw('metrics.network', L('网络速率', 'Network rate'), L('在详情页展示实时下载与上传速率', 'Show live download and upload rates in device details'))}
       ${fdSw('metrics.battery', L('电池状态', 'Battery status'), L('关闭时在放电或电量 ≤20% 时自动显示', 'When off, auto-shows while discharging or ≤20%'))}
     </div>
   </div>`
 
   const secDisplay = `<section class="dw-sec" data-sec="display">
-    <div class="dw-sec-h">${L('显示', 'Display')}</div>
+    <div class="dw-sec-h">${L('显示与状态栏', 'Display and status bar')}</div>
     ${subStatusBar}
-    ${subPanel}
+    ${windows ? `<div class="dw-sub-h">${L('桌面浮窗', 'Floating HUD')}</div>
+      <div class="dw-group"><div class="fd"><div class="fl"><b>Monitor HUD</b><small>${L('拖动定位，右键调整置顶和透明度', 'Drag to move. Right-click for opacity and pinning.')}</small></div>
+      <button class="mini-btn" type="button" data-act="hud">${ic('window', 12)} ${L('显示 / 隐藏', 'Show / hide')}</button></div></div>` : ''}
   </section>`
 
   // 3. Devices (设备)
@@ -1270,17 +1183,18 @@ export function drawerBody(): string {
   const secDevices = `<section class="dw-sec" data-sec="devices">
     <div class="dw-sec-h">${L('设备', 'Devices')}</div>
     ${hostSearch}
-    <div class="dw-group"><div id="dm-hl">${hostListInner()}</div></div>
-    <div id="dm-ssh-cands">${sshCandidatesSection()}</div>
-    <div class="dw-sub">${L('手动添加 SSH 主机', 'Add SSH host manually')}</div>
-    <div class="addh"><input class="field-in" id="dm-add-a" placeholder="${L('别名', 'Alias')}" maxlength="24" aria-label="${L('别名', 'Alias')}"><input class="field-in" id="dm-add-s" placeholder="user@host" aria-label="SSH"><button class="mini-btn pri" type="button" data-act="host-add" aria-label="${L('添加', 'Add')}">${ic('plus', 12)}</button></div>
+    <div class="dw-group">
+    ${windows ? fdSw('hosts.showWsl', L('运行中的 WSL', 'Running WSL distributions')) : ''}
+    <div id="dm-hl">${hostListInner()}</div></div>
+    ${subPanel}
+    ${preferences}
   </section>`
 
-  return secGeneral + secDisplay + secDevices
+  return secDisplay + secGeneral + secDevices
 }
 
 export function drawerInner(): string {
-  return `<div class="dw-top"><button class="dm-ib" type="button" data-act="drawer-x" aria-label="${L('关闭设置', 'Close settings')}">${ic('back', 15)}</button><b>${L('设置', 'Settings')}</b></div>
+  return `<div class="dw-top"><button class="dm-ib" type="button" data-act="drawer-x" aria-label="${L('关闭设置', 'Close settings')}">${ic('back', 15)}</button><b>Monitor · ${L('设置', 'Settings')}</b></div>
     <div class="dw-body" id="dm-dwb">${drawerBody()}</div>`
 }
 

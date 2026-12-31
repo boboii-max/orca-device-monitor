@@ -5,7 +5,7 @@
 import { clamp } from '../shared/format.ts'
 import { activeAgents, hostOverrideOf, OVERVIEW_SEARCH_ABOVE } from '../shared/health.ts'
 import { normLocale } from '../shared/i18n.ts'
-import { customHostId, exportPrefsJson, importPrefsJson, setPath, validSshHost, type Prefs } from '../shared/prefs.ts'
+import { exportPrefsJson, importPrefsJson, setPath, type Prefs } from '../shared/prefs.ts'
 import type { HostHistoryResponse, Snapshot, SnapshotDelta } from '../shared/types.ts'
 import { BUILD_VERSION, REPO_URL } from './constants.ts'
 import {
@@ -32,7 +32,6 @@ import {
   sbPreview,
   sparkPlotInner,
   sparkValInner,
-  sshCandidatesSection,
   topbar
 } from './render.ts'
 import {
@@ -184,8 +183,6 @@ function focusKey(el: Element | null): string | null {
   if (d.pref) return `[data-pref="${CSS.escape(d.pref)}"]`
   if (d.prefSet) return `[data-pref-set="${CSS.escape(d.prefSet)}"][data-v="${CSS.escape(d.v ?? '')}"]`
   if (d.hostAlias) return `[data-host-alias="${CSS.escape(d.hostAlias)}"]`
-  if (d.hostSsh) return `[data-host-ssh="${CSS.escape(d.hostSsh)}"]`
-  if (d.hostSshPick) return `[data-host-ssh-pick="${CSS.escape(d.hostSshPick)}"]`
   if (d.act) return `[data-act="${d.act}"]` + (d.id ? `[data-id="${CSS.escape(d.id)}"]` : '') + (d.k ? `[data-k="${d.k}"]` : '') + (d.v ? `[data-v="${CSS.escape(d.v)}"]` : '')
   return null
 }
@@ -340,7 +337,6 @@ function renderLive(): void {
     }
     if (S.ui.drawerOpen) {
       setHTML('dm-sbprev', sbPreview())
-      setHTML('dm-ssh-cands', sshCandidatesSection())
       setHTML('dm-cfg-msg', configMsgInner())
       // Never clobber the device list while the user is actively typing or choosing inside it.
       if (!document.activeElement?.closest('#dm-hl')) {
@@ -378,6 +374,8 @@ function shape(): string {
     view,
     view === 'overview' ? visBucket : null,
     view === 'detail' ? [h?.id ?? null, h?.status ?? null, !!h?.metrics, h ? activeDiag(h) : null] : null,
+    S.hosts.find((host) => host.kind === 'local')?.caps.os,
+    S.prefs.statusBar,
     S.prefs.power.profile,
     S.prefs.alerts,
     S.prefs.view,
@@ -431,12 +429,12 @@ async function savePrefs(): Promise<void> {
 
 const toggle = (arr: string[], id: string) => (arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id])
 
-function updateHostOverride(id: string, mutate: (ov: { alias?: string; sshHost?: string }) => void): void {
+function updateHostOverride(id: string, mutate: (ov: { alias?: string }) => void): void {
   const h = hostById(id)
   const base = h ? hostOverrideOf(S.prefs, h) : S.prefs.hosts.overrides[id]
-  const ov: { alias?: string; sshHost?: string } = { ...base }
+  const ov: { alias?: string } = { ...base }
   mutate(ov)
-  if (ov.alias || ov.sshHost) S.prefs.hosts.overrides[id] = ov
+  if (ov.alias) S.prefs.hosts.overrides[id] = ov
   else delete S.prefs.hosts.overrides[id]
   if (h && id.startsWith('runtime:') && h.name) {
     const target = `runtime:${h.name}`.toLowerCase()
@@ -494,16 +492,21 @@ function closeDrawer(): void {
   $('.dm-top [data-act="drawer"]')?.focus({ preventScroll: true })
 }
 
-async function testHost(id: string): Promise<void> {
-  S.ui.testResult[id] = { ok: false, t: '', busy: true }
+function showDevice(id: string): void {
+  if (!id || !hostById(id)) return
+  clearActiveSpark()
+  clearToast()
+  S.ui.drawerOpen = false
+  S.ui.selected = id
+  S.ui.view = 'detail'
+  S.ui.sparkHover = null
+  S.ui.diag = null
+  S.ui.coresMore = false
+  S.ui.procMore = false
+  S.diag = null
   render(true)
-  try {
-    const r = await request<{ ok: boolean; text: string }>('devmon.hostTest', { id }, 30_000)
-    S.ui.testResult[id] = { ok: r.ok, t: r.text }
-  } catch (e) {
-    S.ui.testResult[id] = { ok: false, t: String((e as Error)?.message ?? e) }
-  }
-  render(true)
+  $('#dm-scroll')?.scrollTo(0, 0)
+  void fetchHostHistory(id)
 }
 
 async function act(name: string, el: HTMLElement): Promise<void> {
@@ -513,19 +516,7 @@ async function act(name: string, el: HTMLElement): Promise<void> {
   const h = detailHost()
   switch (name) {
     case 'open-detail':
-      if (!id || !hostById(id)) break
-      clearActiveSpark()
-      clearToast()
-      S.ui.selected = id
-      S.ui.view = 'detail'
-      S.ui.sparkHover = null
-      S.ui.diag = null
-      S.ui.coresMore = false
-      S.ui.procMore = false
-      S.diag = null
-      render(true)
-      $('#dm-scroll')?.scrollTo(0, 0)
-      void fetchHostHistory(id)
+      showDevice(id)
       break
     case 'back-overview':
       clearActiveSpark()
@@ -539,6 +530,13 @@ async function act(name: string, el: HTMLElement): Promise<void> {
       break
     case 'exit-live':
       await setPref('power.profile', 'smart')
+      break
+    case 'hud':
+      try {
+        await request('devmon.toggleHud')
+      } catch (error) {
+        toast(String((error as Error).message ?? error), true)
+      }
       break
     case 'refresh':
       fire('devmon.refresh', { ids: currentView() === 'overview' ? visible().map((x) => x.id) : h ? [h.id] : ['local'] })
@@ -578,33 +576,6 @@ async function act(name: string, el: HTMLElement): Promise<void> {
     case 'dgpu-once':
       fire('devmon.dgpuOnce')
       break
-    case 'bind-go': {
-      const bar = el.closest('.dm-basic-bar')
-      const sel = bar ? $<HTMLSelectElement>('[data-bind-pick]', bar) : null
-      const inp = bar ? $<HTMLInputElement>('[data-bind-input]', bar) : null
-      const val = (sel ? sel.value : inp ? inp.value : S.ui.bindDraft[id] ?? '').trim()
-      if (!validSshHost(val)) {
-        S.ui.testResult[id] = { ok: false, t: L('请填写 ~/.ssh/config 别名或 user@host', 'Enter a ~/.ssh/config alias or user@host') }
-        renderPanel()
-        break
-      }
-      S.ui.probing = true
-      updateHostOverride(id, (ov) => {
-        ov.sshHost = val
-      })
-      await savePrefs()
-      await testHost(id)
-      S.ui.probing = false
-      render(true)
-      break
-    }
-    case 'to-basic': {
-      updateHostOverride(id, (ov) => {
-        delete ov.sshHost
-      })
-      await savePrefs()
-      break
-    }
     case 'pin-host':
       S.prefs.hosts.pinnedIds = toggle(S.prefs.hosts.pinnedIds, id)
       await savePrefs()
@@ -661,57 +632,6 @@ async function act(name: string, el: HTMLElement): Promise<void> {
       }
       await savePrefs()
       break
-    case 'host-del':
-      S.prefs.hosts.customSshHosts = S.prefs.hosts.customSshHosts.filter((c) => c.id !== id)
-      S.prefs.hosts.order = S.prefs.hosts.order.filter((x) => x !== id)
-      S.prefs.hosts.pinnedIds = S.prefs.hosts.pinnedIds.filter((x) => x !== id)
-      S.prefs.hosts.hiddenIds = S.prefs.hosts.hiddenIds.filter((x) => x !== id)
-      delete S.prefs.hosts.overrides[id]
-      delete S.ui.testResult[id]
-      if (S.prefs.statusBar.pinnedHostId === id) {
-        S.prefs.statusBar.pinnedHostId = 'local'
-        if (S.prefs.statusBar.trackMode === 'pin-device') S.prefs.statusBar.trackMode = 'follow-agent'
-      }
-      if (S.ui.selected === id) {
-        clearActiveSpark()
-        clearToast()
-        S.ui.selected = null
-        S.ui.view = 'overview'
-      }
-      S.hosts = S.hosts.filter((x) => x.id !== id)
-      S.history.delete(id)
-      await savePrefs()
-      break
-    case 'host-test':
-      await testHost(id)
-      break
-    case 'ssh-add-cand': {
-      const aliasName = v.trim().slice(0, 24)
-      if (!aliasName || !validSshHost(aliasName)) break
-      const nid = customHostId(aliasName)
-      if (S.prefs.hosts.customSshHosts.some((c) => c.id === nid)) break
-      S.prefs.hosts.customSshHosts = [...S.prefs.hosts.customSshHosts, { id: nid, alias: aliasName, sshHost: aliasName }]
-      await savePrefs()
-      break
-    }
-    case 'host-add': {
-      const ai = $<HTMLInputElement>('#dm-add-a')
-      const si = $<HTMLInputElement>('#dm-add-s')
-      const a = (ai?.value ?? '').trim().slice(0, 24)
-      const s = (si?.value ?? '').trim()
-      const bad = !a ? ai : !validSshHost(s) ? si : null
-      if (bad) {
-        bad.classList.add('bad')
-        bad.style.borderColor = 'var(--dm-crit)'
-        bad.focus()
-        break
-      }
-      const nid = customHostId(a)
-      if (S.prefs.hosts.customSshHosts.some((c) => c.id === nid)) break
-      S.prefs.hosts.customSshHosts = [...S.prefs.hosts.customSshHosts, { id: nid, alias: a, sshHost: s }]
-      await savePrefs()
-      break
-    }
     case 'cfg-export': {
       const json = exportPrefsJson(S.prefs, S.hosts)
       try {
@@ -719,12 +639,12 @@ async function act(name: string, el: HTMLElement): Promise<void> {
         const url = URL.createObjectURL(blob)
         const a = document.createElement('a')
         a.href = url
-        a.download = 'vitals-config.json'
+        a.download = 'monitor-config.json'
         document.body.appendChild(a)
         a.click()
         a.remove()
         setTimeout(() => URL.revokeObjectURL(url), 1000)
-        S.ui.configMsg = { ok: true, t: L('已导出 vitals-config.json', 'Exported vitals-config.json') }
+        S.ui.configMsg = { ok: true, t: L('已导出 monitor-config.json', 'Exported monitor-config.json') }
       } catch {
         S.ui.configMsg = { ok: false, t: L('导出失败', 'Export failed') }
       }
@@ -830,7 +750,6 @@ document.addEventListener('click', (e) => {
   }
   const a = t.closest<HTMLElement>('[data-act]')
   if (!a || a.tagName === 'INPUT' || a.tagName === 'SELECT' || (a as HTMLButtonElement).disabled) return
-  // Ignore card-level open-detail if the click originated inside an inline control strip (e.g. SSH bind).
   if (a.dataset.act === 'open-detail' && t.closest('[data-stop-card="1"]')) return
   void act(a.dataset.act!, a)
 })
@@ -883,10 +802,6 @@ document.addEventListener('change', (e) => {
     void setPref(d.pref, raw)
     return
   }
-  if (d.bindPick != null) {
-    S.ui.bindDraft[d.bindPick] = t.value
-    return
-  }
   if (d.hostAlias != null) {
     const id = d.hostAlias
     const nextAlias = t.value.trim().slice(0, 24)
@@ -897,44 +812,10 @@ document.addEventListener('change', (e) => {
     void savePrefs()
     return
   }
-  if (d.hostSshPick != null) {
-    const id = d.hostSshPick
-    const val = t.value.trim()
-    delete S.ui.testResult[id]
-    if (!val || !validSshHost(val)) return
-    updateHostOverride(id, (ov) => {
-      ov.sshHost = val
-    })
-    void savePrefs().then(() => testHost(id))
-    return
-  }
-  if (d.hostSsh != null) {
-    const id = d.hostSsh
-    const val = t.value.trim()
-    delete S.ui.testResult[id]
-    const custom = S.prefs.hosts.customSshHosts.find((c) => c.id === id)
-    if (val && !validSshHost(val)) {
-      S.ui.testResult[id] = { ok: false, t: L('SSH 目标格式不正确', 'Not a valid SSH destination') }
-      setHTML('dm-hl', hostListInner())
-      return
-    }
-    if (custom && val) custom.sshHost = val
-    else {
-      updateHostOverride(id, (ov) => {
-        if (val) ov.sshHost = val
-        else delete ov.sshHost
-      })
-    }
-    void savePrefs()
-  }
 })
 
 document.addEventListener('input', (e) => {
   const t = e.target as HTMLInputElement
-  if (t.dataset.bindInput != null) {
-    S.ui.bindDraft[t.dataset.bindInput] = t.value
-    return
-  }
   if (t.id === 'dm-ovq') {
     S.ui.ovQuery = t.value
     patchOverview(true)
@@ -1002,12 +883,16 @@ async function boot(): Promise<void> {
     if (!wasConfirmed || changed) fire('devmon.locale', { locale: S.locale })
     render(true)
   })
+  orca.plugin.on('devmon.focus', (payload) => {
+    const id = (payload as { id?: string })?.id
+    if (id) showDevice(id)
+  })
   orca.plugin.on('devmon.delta', (payload) => {
     const d = payload as SnapshotDelta
     if (d.reset) return void hello()
     const prevFocus = S.focusId
     applyDelta(d)
-    if (d.prefs || d.removed.length || Array.isArray(d.sshCandidates)) {
+    if (d.prefs || d.removed.length) {
       pendingOverviewIds = null
     } else {
       const set = pendingOverviewIds ?? new Set<string>()

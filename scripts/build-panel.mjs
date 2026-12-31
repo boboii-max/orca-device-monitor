@@ -13,8 +13,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const entry = join(root, 'src/panel/main.ts')
 const out = join(root, 'dist/panel.html')
 
+const moduleId = (file) => relative(root, file).replaceAll('\\', '/')
+
 function transformModule(file, src) {
-  const relFile = relative(root, file)
+  const relFile = moduleId(file)
   const stripped = stripTypeScriptTypes(src, { mode: 'strip' })
   const deps = []
   let code = stripped.replace(/^import\s*\{([\s\S]*?)\}\s*from\s*(['"])([^'"]+)\2[ \t]*;?/gm, (_m, list, _q, spec) => {
@@ -31,7 +33,7 @@ function transformModule(file, src) {
     if (!bindings.length) return ''
     const target = resolve(dirname(file), spec)
     deps.push(target)
-    return `const { ${bindings.join(', ')} } = __req(${JSON.stringify(relative(root, target))});`
+    return `const { ${bindings.join(', ')} } = __req(${JSON.stringify(moduleId(target))});`
   })
   if (/^\s*import\b/m.test(code)) throw new Error(`${relFile}: unsupported import form for panel bundler`)
 
@@ -65,7 +67,7 @@ export async function build() {
   const mods = await collect()
   const table = [...mods]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([file, code]) => `${JSON.stringify(relative(root, file))}: function (exports, __req) {\n${code}\n}`)
+    .map(([file, code]) => `${JSON.stringify(moduleId(file))}: function (exports, __req) {\n${code}\n}`)
     .join(',\n')
   let script = `(function () {
 'use strict';
@@ -79,7 +81,7 @@ function __req(id) {
   defs[id](m.exports, __req);
   return m.exports;
 }
-__req(${JSON.stringify(relative(root, entry))});
+__req(${JSON.stringify(moduleId(entry))});
 })();`
   script = script.replaceAll('__DEVMON_VERSION__', manifest.version)
   new Script(script, { filename: 'dist/panel.html' })

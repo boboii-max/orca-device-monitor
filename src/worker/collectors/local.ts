@@ -60,7 +60,7 @@ export async function createLocalCollector(platform = process.platform): Promise
 
 /** Top processes on macOS and Linux through ps, falling back to BusyBox top. */
 export async function posixProcs(): Promise<ProcRow[]> {
-  const r = await run('ps', [process.platform === 'darwin' ? '-axo' : '-eo', 'pid=,pcpu=,rss=,args='], { timeoutMs: 4000 })
+  const r = await run('ps', [process.platform === 'darwin' ? '-axo' : '-eo', 'pid=,pcpu=,rss=,comm='], { timeoutMs: 4000 })
   const rows = r.code === 0 ? parsePs(r.stdout) : []
   if (rows.length || process.platform === 'darwin' || !(await has('top'))) return rows
   return parseBusyboxTop((await run('top', ['-bn1'], { timeoutMs: 4000 })).stdout)

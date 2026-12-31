@@ -731,7 +731,7 @@ esac
 export function remoteProcsScript(): string {
   return `export LC_ALL=C
 if [ "$(uname -s)" = Darwin ]; then echo FMT=ps; ps -Aeo pid=,pcpu=,rss=,comm= 2>/dev/null | sort -k2 -nr | head -n 30
-elif ps -eo pid=,pcpu=,rss=,args= >/dev/null 2>&1; then echo FMT=ps; ps -eo pid=,pcpu=,rss=,args= 2>/dev/null | sort -k2 -nr | head -n 30
+elif ps -eo pid=,pcpu=,rss=,comm= >/dev/null 2>&1; then echo FMT=ps; ps -eo pid=,pcpu=,rss=,comm= 2>/dev/null | sort -k2 -nr | head -n 30
 else echo FMT=top; top -bn1 2>/dev/null | head -n 40; fi
 `
 }
@@ -1338,7 +1338,7 @@ export function metricsFromWinJson(
     : []
   const rates = Array.isArray(data.nics) && prev && prev.net.length ? netRates(prev.net, nics, (now - prev.at) / 1000) : []
   const osLabel = windowsLabel(String(data.osVer ?? ''))
-  const cores = Math.max(1, Math.round(Number(data.cores) || 1))
+  const cores = Number.isSafeInteger(data.cores) && data.cores! > 0 ? data.cores! : prev?.staticInfo?.nproc ?? 1
   const arch = archOf(String(data.arch ?? ''))
   const execMs = data.execMs != null && Number.isFinite(Number(data.execMs)) && Number(data.execMs) >= 0 ? Math.round(Number(data.execMs)) : null
   return {
@@ -1383,6 +1383,7 @@ export function metricsFromWinJson(
     },
     counters: {
       at: now,
+      staticInfo: { osLabel, cpuModel: String(data.cpuModel ?? '').trim(), nproc: cores, arch, wsl: false, busybox: false },
       stat: null,
       net: nics,
       disk: [],

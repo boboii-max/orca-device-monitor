@@ -15,7 +15,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 
 export const SQLITE_BUSY_TIMEOUT_MS = 1500
 
@@ -65,9 +65,9 @@ export function resolveOrcaUserDataPath(opts: OrcaFocusOptions = {}): string {
   if (env.ORCA_USER_DATA_PATH?.trim()) return env.ORCA_USER_DATA_PATH.trim()
   const platform = opts.platform ?? process.platform
   const home = opts.home ?? homedir()
-  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'orca')
+  if (platform === 'darwin') return posix.join(home, 'Library', 'Application Support', 'orca')
   if (platform === 'win32') return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'orca')
-  return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'orca')
+  return posix.join(env.XDG_CONFIG_HOME || posix.join(home, '.config'), 'orca')
 }
 
 interface DbCandidate {

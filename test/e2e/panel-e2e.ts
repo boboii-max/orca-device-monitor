@@ -89,7 +89,6 @@ function mockScript(cfg: Cfg): string {
           const cols = fullHistory[hid] || snap.history[hid] || { t: [], cpu: [], mem: [], gpu: [], net: [] };
           return Promise.resolve({ hostId: hid, history: JSON.parse(JSON.stringify(cols)) });
         }
-        if (name === 'devmon.hostTest') return Promise.resolve({ ok: true, text: '✓ Connected · Ubuntu 24.04' });
         return Promise.resolve({ ok: true });
       },
       on(ev, h) { (listeners[ev] = listeners[ev] || []).push(h); return { dispose() {} }; }
@@ -110,6 +109,7 @@ function mockScript(cfg: Cfg): string {
 const port = 9400 + Math.floor(Math.random() * 400)
 const chromeCandidates = [
   process.env.CHROME,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
   '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
@@ -373,7 +373,7 @@ for (const locale of ['zh-CN', 'en-US']) {
         const tag = `${locale}/${width}/${theme}/${n}`
         combos++
         check(p.isOverview, `${tag}: default home is All-Devices Overview`)
-        check(p.brandTitle === 'Vitals', `${tag}: topbar brand title is Vitals (${p.brandTitle})`)
+        check(p.brandTitle === 'Monitor', `${tag}: topbar brand title is Monitor (${p.brandTitle})`)
         check(p.cardBg !== p.canvasBg && p.tileBg !== p.cardBg, `${tag}: surface elevation distinct (canvas=${p.canvasBg}, card=${p.cardBg}, tile=${p.tileBg})`)
         check(p.fgCardContrast >= 6.5 && p.dimCardContrast >= 3.0, `${tag}: theme contrast passes (fg=${p.fgCardContrast}, dim=${p.dimCardContrast})`)
         check(p.dupGradIds === 0 && p.sparkWinOverlays === 0, `${tag}: unique SVG gradient IDs and zero sparkline window overlays (dup=${p.dupGradIds}, ov=${p.sparkWinOverlays})`)
@@ -472,9 +472,9 @@ for (const width of [360, 520, 1200]) {
       `${width}/${theme}: mac-mini 3-col tiles stay strictly on one row (tops=${cardGeom.macMiniTops.join(',')})`
     )
     check(cardGeom.cardBg !== cardGeom.canvasBg && cardGeom.tileBg !== cardGeom.cardBg, `${width}/${theme}: elevated card & tile layering distinct (canvas=${cardGeom.canvasBg}, card=${cardGeom.cardBg}, tile=${cardGeom.tileBg})`)
-    check(cardGeom.sshPillGpu === 'SSH · 18 ms' && cardGeom.sshPillMac === 'SSH · 3 ms', `${width}/${theme}: SSH cards explicitly show SSH · <rtt> ms (${cardGeom.sshPillGpu} / ${cardGeom.sshPillMac})`)
-    check(cardGeom.basicPill.startsWith('基础'), `${width}/${theme}: paired basic card shows 基础 pill (${cardGeom.basicPill})`)
-    check(cardGeom.localPill === '', `${width}/${theme}: local card omits redundant transport pill (${cardGeom.localPill})`)
+    check(!cardGeom.sshPillGpu && !cardGeom.sshPillMac, 'No SSH transport badges')
+    check(cardGeom.basicPill === '已配对', 'Paired device identified')
+    check(cardGeom.localPill === '本机', 'Local device identified')
     await shot(`visual-${width}-overview-${theme}`)
 
     // Click into gpu-train-01 Detail View + open Processes diagnostics with realistic process icons
@@ -537,8 +537,8 @@ for (const width of [360, 520, 1200]) {
       };
     })()`)
     check(det.back && det.backTxt.includes('返回'), `${width}/${theme}: Detail view has ← 返回 button`)
-    check(det.subtitle.includes('SSH 18 ms') && !det.subtitleClipped, `${width}/${theme}: Detail subtitle explicitly shows SSH before RTT without truncation (${det.subtitle})`)
-    check(det.hasLockBtn && det.hasWsBtn, `${width}/${theme}: Detail header renders both functional icon buttons`)
+    check(!det.subtitle.includes('SSH') && !det.subtitleClipped, 'Detail omits transport and fits')
+    check(!det.hasLockBtn && det.hasWsBtn, `${width}/${theme}: Multi-device mode omits single-device lock`)
     check(det.dynCards === 3 && det.staticRows === 1 && det.hasAgent && !det.thermalBad && !det.over, `${width}/${theme}: Detail view dynamic/static split clean`)
     check(det.dcardBg !== det.canvasBg, `${width}/${theme}: Detail metric cards elevate above canvas`)
     check(det.chipKinds.join(',') === 'procs,disk,cores,sensors', `${width}/${theme}: Diagnostics has strictly 4 chips (${det.chipKinds.join(',')})`)
@@ -577,9 +577,9 @@ for (const width of [360, 520, 1200]) {
         panelDiskChecked: !!(panelDisk && panelDisk.checked)
       };
     })()`)
-    check(dw.open && dw.sections.join(',') === 'general,display,devices', `${width}/${theme}: Settings drawer has 3 macOS sections (${dw.sections.join(',')})`)
+    check(dw.open && dw.sections.join(',') === 'display,general,devices', `${width}/${theme}: Settings drawer has 3 macOS sections (${dw.sections.join(',')})`)
     check(dw.displaySubs.join(',') === 'statusbar,panel', `${width}/${theme}: Display section splits into statusbar & panel (${dw.displaySubs.join(',')})`)
-    check(dw.height >= 880 && !dw.hasLang && dw.has1h && dw.hasCardsOpt && dw.alertsExists && !dw.alertsChecked && dw.hasAlertsSub && !dw.hasSbAutoAlertHint && !dw.sbDiskChecked && !dw.sbTempChecked && dw.sbGpuTempExists && dw.panelDiskChecked, `${width}/${theme}: Settings v6 defaults verified (alerts off, no misleading auto-alert hint)`)
+    check(dw.height >= 880 && dw.hasLang && dw.has1h && dw.hasCardsOpt && dw.alertsExists && !dw.alertsChecked && dw.hasAlertsSub && !dw.hasSbAutoAlertHint && !dw.sbDiskChecked && !dw.sbTempChecked && dw.sbGpuTempExists && dw.panelDiskChecked, `${width}/${theme}: Settings v6 defaults verified (alerts off, no misleading auto-alert hint)`)
     if (width === 1200) {
       check(dw.width <= 420 && dw.width >= 360, `1200/${theme}: Settings drawer constrained to <=420px (${dw.width}px)`)
     }
@@ -592,7 +592,9 @@ for (const width of [360, 520, 1200]) {
 }
 
 // 2b. Verify 320px single-row 3-col alignment, Detail workspace switch vs pin-host fallback, and Intel GPU freqMhz subtitle
-await open({ locale: 'zh-CN', runtime: 'desktop', theme: 'dark', snap: snaps[5] }, 320)
+const trackedSnap = structuredClone(snaps[5])
+trackedSnap.prefs.statusBar.multi = false
+await open({ locale: 'zh-CN', runtime: 'desktop', theme: 'dark', snap: trackedSnap }, 320)
 const row320 = await evaluate<{ tops: number[]; h: number; over: boolean }>(`(() => {
   const c = document.querySelector('.dm-card[data-id="ssh:gpu-train-01"]');
   const tops = Array.from(c.querySelectorAll('.dm-dyn-grid .dm-tile')).map((t) => Math.round(t.getBoundingClientRect().top * 10) / 10);
@@ -621,23 +623,18 @@ await click('.dm-detail-acts [data-act="pin-host"]')
 await sleep(80)
 check((await evaluate<string>(`(document.querySelector('.dm-detail-acts [data-act="pin-host"]') || {}).getAttribute('aria-pressed') || ''`)) === 'true', 'Detail header 2nd button falls back to Overview pin-host when host has no running workspace')
 
-// Paired host bound to SSH + running workspace with zero active agents
-const pairedSshSnap = JSON.parse(JSON.stringify(snaps[5])) as Snapshot
-const pairedBox = pairedSshSnap.hosts.find((h) => h.id === 'runtime:ubuntu-staging')!
-pairedBox.status = 'full'
-pairedBox.sshHost = 'ubuntu-staging'
-pairedBox.caps.transport = 'ssh-controlmaster'
-pairedBox.metrics = JSON.parse(JSON.stringify(pairedSshSnap.hosts.find((h) => h.id === 'ssh:gpu-train-01')!.metrics))
-pairedBox.metrics!.rttMs = 14
+// Paired server with a running workspace and no active agents
+const pairedSnap = JSON.parse(JSON.stringify(snaps[5])) as Snapshot
+const pairedBox = pairedSnap.hosts.find((h) => h.id === 'runtime:ubuntu-staging')!
 pairedBox.agents = []
 pairedBox.workspaces = [{ id: 'ws-paired-active', name: 'infra', branch: 'main', state: 'active' }]
-await open({ locale: 'zh-CN', runtime: 'desktop', theme: 'dark', snap: pairedSshSnap }, 360)
+await open({ locale: 'zh-CN', runtime: 'desktop', theme: 'dark', snap: pairedSnap }, 360)
 const pairedOvPill = await evaluate<string>(`((document.querySelector('.dm-card[data-id="runtime:ubuntu-staging"] .dm-card-right .dm-pill') || {}).textContent || '').trim()`)
-check(pairedOvPill === 'SSH · 14 ms', `SSH-bound paired host Overview pill shows SSH · 14 ms (${pairedOvPill})`)
+check(pairedOvPill === '已配对', 'Pairing badge on overview')
 await click('.dm-card[data-id="runtime:ubuntu-staging"]')
 await sleep(100)
 const pairedDetSub = await evaluate<string>(`((document.querySelector('.dm-detail-hd .l2') || {}).textContent || '').trim()`)
-check(pairedDetSub.includes('SSH 14 ms') && !pairedDetSub.includes('基础'), `SSH-bound paired host Detail subtitle shows SSH 14 ms (${pairedDetSub})`)
+check(!pairedDetSub.includes('SSH') && await evaluate<boolean>(`document.querySelector('.dm-scope').textContent.includes('网络速率')`), 'Cloud detail explains pairing limits')
 await click('.dm-detail-acts [data-act="open-ws"]')
 await sleep(80)
 const zeroAgentWs = await evaluate<{ wsOpened: boolean; agentsEmpty: boolean; noticeTxt: string }>(`({
@@ -656,7 +653,7 @@ const pairedDrawerTxt = await evaluate<string>(`(() => {
   const row = rows.find((r) => r.innerText.includes('ubuntu-staging'));
   return row ? row.innerText : '';
 })()`)
-check(pairedDrawerTxt.includes('SSH 复用') && !pairedDrawerTxt.includes('基础模式'), `SSH-bound paired host Settings row shows SSH 复用 (${pairedDrawerTxt})`)
+check(pairedDrawerTxt.includes('配对设备 · 在线') && !pairedDrawerTxt.includes('SSH'), 'Paired settings only show device information')
 
 const intelSnap = JSON.parse(JSON.stringify(snaps[1])) as Snapshot
 intelSnap.hosts[0].metrics!.gpu = { kind: 'intel', name: 'Intel GPU', util: 28, freqMhz: 2250, tempC: null }
@@ -748,7 +745,7 @@ const afterEsc = await evaluate<{ isOverview: boolean; cross: number; hovReadout
 })`)
 check(afterEsc.isOverview && afterEsc.cross === 0 && afterEsc.hovReadouts === 0, 'Escape from Detail returns to Overview with sparkline hover cleared')
 
-// 4. Scrim closes drawer at 780px & paired basic host inline SSH dropdown works on Overview card
+// Scrim dismissal and absence of binding controls
 await open({ locale: 'zh-CN', runtime: 'desktop', theme: 'dark', snap: snaps[5] }, 780)
 await click('.dm-top [data-act="drawer"]')
 await sleep(260)
@@ -771,7 +768,7 @@ const basicCard = await evaluate<{ bar: boolean; opts: string[] }>(`({
   bar: !!document.querySelector('.dm-card[data-id="runtime:ubuntu-staging"] .dm-basic-bar'),
   opts: Array.from(document.querySelectorAll('.dm-card[data-id="runtime:ubuntu-staging"] [data-bind-pick] option')).map((o) => o.value)
 })`)
-check(basicCard.bar && basicCard.opts.includes('ubuntu-staging'), `paired basic card has inline ~/.ssh/config alias dropdown`)
+check(!basicCard.bar && !basicCard.opts.length, 'No destination controls on paired card')
 
 // 5. Battery auto-surface on Overview (hidden at 100% full, shown while discharging or <=20%; always shown on Detail)
 const batHighSnap = JSON.parse(JSON.stringify(snaps[1])) as Snapshot
@@ -879,12 +876,15 @@ for (const w of [360, 1386]) {
     };
   })()`)
   check(!quietDw.checked && quietDw.hasAlertsLabel && quietDw.hasAlertsDesc && !quietDw.hasAutoHint, `${w}px quiet-hot Settings: alerts switch off with accurate copy and no auto-alert hint`)
-  check(quietDw.sbPrev === 'MacPro: CPU 96% · 内存 94%', `${w}px quiet-hot Settings preview strictly matches checked fields (${quietDw.sbPrev})`)
+  check(await evaluate<boolean>(`document.querySelector('[data-pref="statusBar.multi"]').checked && document.querySelectorAll('#dm-sbprev .pv').length > 1`), 'multi-device status is on by default')
+  check(quietDw.sbPrev === 'Local C:96% M:94%', `${w}px quiet-hot Settings preview strictly matches checked fields (${quietDw.sbPrev})`)
   await shot(`quiet-hot-${w}-settings`)
   await key('Escape')
   await sleep(120)
 }
 
+// Verify legacy tracking and alert formatting with multi-device mode off.
+hotSnap.prefs.statusBar.multi = false
 // Settings preview shows full device names up to 16 characters and shortens longer ones
 for (const [name, shown] of [['Mac Studio', 'Mac Studio'], ['Ubuntu Server', 'Ubuntu Server'], ['render-farm-worker-node1', 'render-farm-…de1']]) {
   const named = JSON.parse(JSON.stringify(hotSnap)) as Snapshot
@@ -987,7 +987,7 @@ await evaluate(`window.__setLocale('zh-CN'); window.__emitHost('theme', { colorS
 await sleep(120)
 check((await evaluate<string>(`document.documentElement.lang`)) === 'zh-CN', 'delayed theme event updates locale to zh-CN')
 const zhText = await evaluate<string>(`document.querySelector('#dm').innerText`)
-check(zhText.includes('Vitals') && zhText.includes('台设备'), 're-renders Vitals with zh-CN strings')
+check(zhText.includes('Monitor') && zhText.includes('台设备'), 're-renders Monitor with zh-CN strings')
 
 await open({ locale: 'zh-CN', runtime: 'desktop', theme: 'light', snap: snaps[5] }, 360)
 const readThemeSnap = () =>

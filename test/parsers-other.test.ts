@@ -37,7 +37,7 @@ import { parseWinNics } from '../src/worker/collectors/local-win32.ts'
 import { withGpuTemp } from '../src/worker/collectors/nvidia.ts'
 import { PowerShellHelper } from '../src/worker/collectors/ps-helper.ts'
 import { liveChildren } from '../src/worker/exec.ts'
-import { classifyFailure, parseOrcaDiagnostics, parseWslList, runtimeEnvironment, shortError } from '../src/worker/remote.ts'
+import { classifyFailure, orcaBasic, parseOrcaDiagnostics, parseWslList, runtimeEnvironment, shortError } from '../src/worker/remote.ts'
 import { diskUsageStr } from '../src/shared/format.ts'
 import { IOHID_BACKOFF_MS, IOHID_FAILURE_THRESHOLD, IohidCollector, readMacDisks, resolveMacPython } from '../src/worker/collectors/local-darwin.ts'
 
@@ -234,7 +234,7 @@ test('macOS IOHID + AppleSMC scripts: 80-byte SMCKeyData ABI, CF callbacks, clea
 
   // Verify valid Python syntax, exact 80-byte SMCKeyData layout, and decode_smc behavior when python3 is installed
   const pyCheck = spawnSync(
-    'python3',
+    process.platform === 'win32' ? 'python' : 'python3',
     [
       '-c',
       [
@@ -466,7 +466,7 @@ test('processes: ps (GNU/macOS) and BusyBox top', () => {
   const ps = parsePs(`    1  0.0  11520 /sbin/init splash
   812 37.5 412000 /usr/bin/node /srv/app/server.js --port 3000
     2  0.0      0 [kthreadd]`)
-  assert.deepEqual(ps[0], { pid: 812, cpu: 37.5, rssMiB: 402, name: 'node', cmd: '/usr/bin/node /srv/app/server.js --port 3000' })
+  assert.deepEqual(ps[0], { pid: 812, cpu: 37.5, rssMiB: 402, name: 'node', cmd: 'node' })
   assert.equal(ps.find((p) => p.pid === 2)?.name, '[kthreadd]')
   const top = parseBusyboxTop(`Mem: 1882232K used, 2000000K free
 CPU:  12% usr   3% sys   0% nic  84% idle
@@ -478,6 +478,8 @@ Load average: 0.32 0.28 0.27 2/180 4532
   assert.equal(top[0].pid, 4012)
   assert.equal(top[0].cpu, 9)
   assert.equal(top[0].name, 'dockerd')
+  assert.equal(top[0].cmd, 'dockerd')
+  assert.doesNotMatch(JSON.stringify(parsePs('1 1 32 [python] --token secret')), /secret/)
   assert.ok(Number.isNaN(top[0].rssMiB))
 })
 
@@ -714,4 +716,69 @@ test('PowerShellHelper: enforces 4 MiB buffer cap, ignores stale child close and
   helper.stop()
   await new Promise((r) => setTimeout(r, 100))
   assert.equal(liveChildren(), 0)
+})
+
+test('paired CPU normalizes Orca process totals without double counting worktrees', () => {
+  const read = (totalCpu: unknown, worktrees: unknown[] = [{ worktreeId: 'w', cpu: 200 }]) =>
+    parseOrcaDiagnostics(JSON.stringify({ result: { host: { totalMemory: 1000, usedMemory: 500, cpuCoreCount: 8 }, totalCpu, worktrees } }), 1)!.metrics
+  assert.equal(read(320).orcaCpu, 40)
+  assert.equal(read(80).orcaCpu, 10)
+  assert.equal(read(0).orcaCpu, 0)
+  assert.equal(read(990).orcaCpu, 100)
+  assert.deepEqual(read(320).worktreeCpu, [{ id: 'w', cpu: 25 }])
+  assert.equal(read(null).orcaCpu, 25)
+  assert.equal(read(-1, []).orcaCpu, null)
+})
+
+const winDesktop = (at: number, terminalCpu = 0) => ({
+  host: { totalMemory: 1000, usedMemory: 780, cpuCoreCount: 14, loadAverage1m: 0 },
+  collectedAt: at, processMemoryMetric: 'working-set',
+  app: { cpu: 1, renderer: { memory: 450990080 } },
+  worktrees: [{ worktreeId: 'w', cpu: terminalCpu }], totalCpu: 1 + terminalCpu
+})
+
+test('Desktop preserves Electron CPU, scales terminals once and leaves system CPU unknown', () => {
+  const parse = (result: object) => parseOrcaDiagnostics(JSON.stringify({ result }), 1)!.metrics
+  const cold = parse(winDesktop(1000))
+  assert.equal(cold.cpu, null)
+  assert.equal(cold.orcaCpu, 1)
+  assert.equal(cold.load, null)
+  const mixed = parse({
+    ...winDesktop(1000, 28), totalCpu: 43,
+    app: { cpu: 15, main: { cpu: 1 }, renderer: { memory: 450990080, cpu: 0 }, other: { cpu: 14 } }
+  })
+  assert.equal(mixed.orcaCpu, 4, 'PTY daemon CPU in app.other uses single-core units')
+  const observed = parse({
+    ...winDesktop(1000), totalCpu: 0.9218168550938032,
+    app: { cpu: 0.335205213662778, renderer: { memory: 450990080 }, other: { cpu: 0.06285087211669026 } },
+    worktrees: [{ cpu: 0.2933058207155126 }, { cpu: 0 }, { cpu: 0.2933058207155126 }, { cpu: 0 }]
+  })
+  assert.equal(observed.orcaCpu?.toFixed(2), '0.32')
+  const warm = parse({ ...winDesktop(2000, 28), browserProcesses: { cpu: 2, memory: 100 }, totalCpu: 31 })
+  assert.equal(warm.orcaCpu, 5)
+  assert.deepEqual(warm.worktreeCpu, [{ id: 'w', cpu: 2 }])
+  assert.equal(parse({ ...winDesktop(1000), app: { cpu: 14, renderer: { memory: 0 } }, totalCpu: 14 }).orcaCpu, 1)
+})
+
+test('Windows paired probe uses a fresh second sample and retains RAM on expired deltas or errors', async () => {
+  let warmCalls = 0
+  const warm = await orcaBasic('RemoteBox4', 10, 'orca', undefined, async () => {
+    warmCalls++
+    return { code: 0, stdout: JSON.stringify({ result: winDesktop(1000, 28) }), stderr: '', ms: 10, timedOut: false, missing: false }
+  })
+  assert.equal(warmCalls, 1, 'valid worktree deltas do not need another sweep')
+  assert.ok(warm.ok && warm.reading.metrics.orcaCpu === 3)
+  for (const dt of [1200, 11000, null]) {
+    let calls = 0
+    const value = await orcaBasic('RemoteBox4', 10, 'orca', undefined, async (_cli, args) => {
+      assert.deepEqual(args, ['diagnostics', 'memory', '--json', '--environment', 'RemoteBox4'])
+      const result = ++calls === 1 ? winDesktop(1000) : winDesktop(1000 + (dt ?? 0), 28)
+      return { code: calls === 2 && dt == null ? 1 : 0, stdout: JSON.stringify({ result }), stderr: '', ms: 50, timedOut: false, missing: false }
+    })
+    assert.equal(calls, 2)
+    assert.ok(value.ok)
+    assert.equal(value.reading.metrics.cpu, null)
+    assert.equal(value.reading.metrics.orcaCpu, dt === 1200 ? 3 : null)
+    assert.equal(value.reading.metrics.mem?.usedBytes, 780)
+  }
 })

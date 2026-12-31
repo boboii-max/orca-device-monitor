@@ -3,12 +3,14 @@
 
 import { readFile } from 'node:fs/promises'
 import { PREFS_KEY } from '../shared/prefs.ts'
-import { killAll } from './exec.ts'
+import { makeAgentProbe } from './monitor-agent.ts'
+import { startHud } from './hud.ts'
+import { killAll, run } from './exec.ts'
 import { createLocalCollector } from './collectors/local.ts'
 import { Engine, SESSION_LEASE_MS, SESSION_RENEW_MS, type AgentRow, type Deps, type WorkspaceRow } from './engine.ts'
-import { discoverOrcaCli, readSshConfigAliases } from './orca-cli.ts'
+import { discoverOrcaCli, resolveOrcaCli } from './orca-cli.ts'
 import { OrcaFocusReader } from './orca-focus.ts'
-import { listWslDistros, orcaBasic, RemoteCollector, SshTransport, WslTransport } from './remote.ts'
+import { listWslDistros, orcaBasic, RemoteCollector, WslTransport } from './remote.ts'
 
 /** The parts of Orca's worker API this plugin uses. */
 export interface WorkerApi {
@@ -36,6 +38,7 @@ export interface WorkerApi {
 }
 
 let engine: Engine | null = null
+let hud: ReturnType<typeof startHud> | null = null
 
 function checkAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw Object.assign(new Error('cancelled'), { code: 'cancelled' })
@@ -127,24 +130,32 @@ export function makeDeps(orca: WorkerApi, version: string): Deps {
       } catch (e) {
         const code = (e as { code?: string })?.code
         // Clients without a status bar (Orca Web, a headless server) refuse every update.
-        if (code === 'unavailable' || code === 'not_supported' || code === 'unsupported' || code === 'not_permitted') return false
+        if (code === 'not_supported' || code === 'unsupported' || code === 'not_permitted') return false
         orca.log(`statusBar.update failed: ${String((e as Error)?.message ?? e)}`)
-        return true
+        return 'retry'
       }
     },
     post: (event, payload) => orca.panels.post(event, payload as never),
     local: () => createLocalCollector(),
-    wslDistros: () => listWslDistros(),
+    wslDistros: (enabled) => enabled ? listWslDistros() : Promise.resolve([]),
     orcaDiscovery: () => discoverOrcaCli(),
-    sshConfigAliases: () => readSshConfigAliases(),
     readOrcaFocus: () => focusReader.read(),
-    remote: (t) => new RemoteCollector(t.kind === 'ssh' ? new SshTransport(t.dest) : new WslTransport(t.distro)),
-    basic: (env) => orcaBasic(env)
+    remote: (t) => new RemoteCollector(new WslTransport(t.distro)),
+    monitor: makeAgentProbe(),
+    basic: (env, signal) => orcaBasic(env, Date.now(), resolveOrcaCli(), signal)
   }
 }
 
 /** Registers the panel requests, events and the status bar command. */
 export function wire(orca: WorkerApi, e: Engine): void {
+  const toggleHud = async () => {
+    if (!hud) throw new Error('Floating HUD requires Windows')
+    await (await hud).toggle()
+    return { ok: true }
+  }
+  orca.panels.handle('devmon.toggleHud', toggleHud)
+  orca.commands.register('devmon.toggleHud', toggleHud)
+
   orca.panels.handle('devmon.hello', (input, { panel, signal }) => {
     checkAborted(signal)
     const i = obj(input)
@@ -213,13 +224,6 @@ export function wire(orca: WorkerApi, e: Engine): void {
     return { ok: true }
   })
 
-  orca.panels.handle('devmon.hostTest', (input, { signal }) => {
-    checkAborted(signal)
-    const id = str(obj(input).id)
-    if (!id) throw Object.assign(new Error('id required'), { code: 'invalid_params' })
-    return e.testHost(id)
-  })
-
   orca.panels.handle('devmon.hostHistory', (input, { signal }) => {
     checkAborted(signal)
     const hostId = str(obj(input).hostId)
@@ -258,13 +262,28 @@ export function wire(orca: WorkerApi, e: Engine): void {
     return { ok: true }
   })
 
-  orca.commands.register('devmon.statusBarClick', async (_args, { signal }) => {
+  const click = (index: number) => async (_args: unknown, { signal }: { signal: AbortSignal }) => {
     checkAborted(signal)
+    if (e.prefs.statusBar.multi) {
+      const id = e.focusSlot(index)
+      if (!id) return 'empty'
+      if (!e.panelOpen) {
+        const r = await run(resolveOrcaCli(), ['plugin', 'open', 'local.device-monitor', '--panel', 'device-monitor'], { timeoutMs: 6000, signal })
+        if (r.code !== 0) throw new Error('Could not open the Monitor panel')
+      }
+      return id
+    }
+    if (index !== 0) return 'empty'
     const r = await e.statusBarClick()
-    checkAborted(signal)
-    if (r === 'toggle' && orca.host.has('commands.run')) await orca.host.call('commands.run', { action: 'sidebar.right.toggle' }, { signal })
+    if (orca.host.has('commands.run')) await orca.host.call('commands.run', { action: 'sidebar.right.toggle' }, { signal })
     return r
-  })
+  }
+  orca.commands.register('devmon.statusBarClick', click(0))
+  orca.commands.register('devmon.slot1', click(1))
+  orca.commands.register('devmon.slot2', click(2))
+  orca.commands.register('devmon.slot3', click(3))
+  orca.commands.register('devmon.slot4', click(4))
+  orca.commands.register('devmon.slot5', click(5))
 
   orca.commands.register('devmon.refresh', (_args, { signal }) => {
     checkAborted(signal)
@@ -287,6 +306,10 @@ export function wire(orca: WorkerApi, e: Engine): void {
 export default async function activate(orca: WorkerApi): Promise<void> {
   const e = new Engine(makeDeps(orca, await manifestVersion()))
   engine = e
+  if (process.platform === 'win32') {
+    hud = startHud(e)
+    void hud.catch((err) => orca.log('HUD unavailable: ' + String(err)))
+  }
   wire(orca, e)
   try {
     await e.start()
@@ -298,6 +321,9 @@ export default async function activate(orca: WorkerApi): Promise<void> {
 export async function deactivate(): Promise<void> {
   const e = engine
   engine = null
+  const service = hud
+  hud = null
+  await service?.then((s) => s.close()).catch(() => undefined)
   await e?.stop().catch(() => undefined)
   killAll()
 }

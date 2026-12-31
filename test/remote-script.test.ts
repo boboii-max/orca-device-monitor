@@ -459,6 +459,7 @@ test('remote Linux hwmon + thermal POSIX shell block: skips redundant thermal_zo
   assert.ok(rfMatch && hwBlockMatch, 'extracted rf() and hwmon/thermal shell blocks')
 
   const runOnMockSys = (root: string): Map<string, string> => {
+    root = root.replaceAll('\\', '/')
     const script = [
       's() { printf "\\n@@%s\\n" "$1"; }',
       rfMatch[0],

@@ -17,7 +17,7 @@ export interface HostCapabilities {
   os: OsName
   arch: 'arm64' | 'x64' | 'arm' | 'unknown'
   hostKind: HostKind
-  transport: 'native-local' | 'ssh-persistent' | 'ssh-controlmaster' | 'ssh-direct' | 'wsl-exec' | 'orca-basic'
+  transport: 'native-local' | 'ssh-persistent' | 'ssh-controlmaster' | 'ssh-direct' | 'wsl-exec' | 'orca-basic' | 'monitor-agent'
   shellFlavor: 'posix-gnu' | 'busybox' | 'darwin-bsd' | 'win-native' | 'none'
   cgroupQuota: 'none' | 'v1' | 'v2'
   thermalSource: 'hwmon' | 'thermal-zone' | 'macos-probe' | 'macos-iohid' | 'nvidia' | 'none'
@@ -117,6 +117,10 @@ export interface MemInfo {
 export interface Metrics {
   at: number
   cpu: number | null
+  /** Paired Orca process estimate. The host-wide CPU field stays null. */
+  orcaCpu?: number | null
+  /** Orca worktree share of total CPU capacity in paired mode. */
+  worktreeCpu?: { id: string; cpu: number }[]
   cores: number[] | null
   cpuSplit: { user: number; sys: number; iowait: number } | null
   load: [number, number, number] | null
@@ -168,9 +172,6 @@ export interface HostView {
   workspaces: WorkspaceView[]
   /** Current sampling period in seconds, or null while paused. */
   period: number | null
-  custom: boolean
-  /** The SSH destination in use (override, custom host or auto-matched). */
-  sshHost: string | null
 }
 
 export interface HistPoint {
@@ -179,6 +180,7 @@ export interface HistPoint {
   mem: number | null
   gpu: number | null
   net: number | null
+  tx?: number | null
 }
 
 /** Compact columnar wire representation of per-host history (6 object nodes regardless of length). */
@@ -188,6 +190,7 @@ export interface HistColumns {
   mem: (number | null)[]
   gpu: (number | null)[]
   net: (number | null)[]
+  tx?: (number | null)[]
 }
 
 export interface HostHistoryResponse {
@@ -268,8 +271,6 @@ export interface Snapshot {
   panelOpen: boolean
   /** Detail device requested by a status bar click, or null for All-Devices Overview. */
   stageId: string | null
-  /** Read-only non-wildcard host aliases discovered in ~/.ssh/config. */
-  sshCandidates: string[]
 }
 
 /** Incremental update posted to open panels after samples land. */
@@ -287,7 +288,6 @@ export interface SnapshotDelta {
   prefs?: import('./prefs.ts').Prefs
   notice?: Notice | null
   locale: Locale
-  sshCandidates?: string[]
   /** A full reset: the panel should replace its state with `hello` again. */
   reset?: boolean
 }

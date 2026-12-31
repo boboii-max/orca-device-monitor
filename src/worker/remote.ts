@@ -5,7 +5,9 @@
 // Orca server without an SSH alias is read in basic mode through `orca diagnostics memory`.
 
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import { has, run, type ExecResult } from './exec.ts'
 import { resolveOrcaCli } from './orca-cli.ts'
@@ -94,40 +96,6 @@ export function controlSocketName(dest: string): string {
   return 's' + createHash('sha256').update(dest).digest('hex').slice(0, 8)
 }
 
-function isPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (e) {
-    return (e as NodeJS.ErrnoException)?.code !== 'ESRCH'
-  }
-}
-
-/** Removes stale `/tmp/dm-<pid>-*` (or `XDG_RUNTIME_DIR/dm-<pid>-*`) directories left by dead workers. */
-export function cleanupStaleControlDirs(baseDir: string): number {
-  let removed = 0
-  let entries: string[]
-  try {
-    entries = readdirSync(baseDir)
-  } catch {
-    return 0
-  }
-  for (const name of entries) {
-    const m = /^dm-(\d+)-/.exec(name)
-    if (!m) continue
-    const pid = Number(m[1])
-    if (pid === process.pid || isPidAlive(pid)) continue
-    try {
-      rmSync(join(baseDir, name), { recursive: true, force: true })
-      removed++
-    } catch {
-      // ignore races or permission errors on other users' dirs
-    }
-  }
-  return removed
-}
-
 /**
  * Creates a private `0700` directory for SSH ControlMaster sockets with a PID tag (`dm-<pid>-XXXXXX`)
  * and path strictly under 80 bytes (below the 104-byte Unix domain socket `sun_path` limit).
@@ -135,7 +103,6 @@ export function cleanupStaleControlDirs(baseDir: string): number {
 export function createControlDir(runtimeDir = process.env.XDG_RUNTIME_DIR): string {
   const prefix = `dm-${process.pid}-`
   if (runtimeDir) {
-    cleanupStaleControlDirs(runtimeDir)
     const samplePath = join(runtimeDir, `${prefix}XXXXXX`, 's00000000')
     if (Buffer.byteLength(samplePath) < CONTROL_PATH_MAX_BYTES) {
       try {
@@ -147,8 +114,7 @@ export function createControlDir(runtimeDir = process.env.XDG_RUNTIME_DIR): stri
       }
     }
   }
-  cleanupStaleControlDirs('/tmp')
-  const dir = mkdtempSync(`/tmp/${prefix}`)
+  const dir = mkdtempSync(join(process.platform === 'win32' ? tmpdir() : '/tmp', prefix))
   chmodSync(dir, 0o700)
   return dir
 }
@@ -300,13 +266,17 @@ export class WslTransport implements Transport {
   constructor(distro: string) {
     this.distro = distro
   }
-  exec(script: string, timeoutMs: number): Promise<ExecResult> {
+  async exec(script: string, timeoutMs: number): Promise<ExecResult> {
+    // A distro may have stopped since the last discovery pass.
+    if (!(await listWslDistros()).includes(this.distro)) {
+      return { code: 1, stdout: '', stderr: 'WSL distribution stopped', timedOut: false, missing: false, ms: 0 }
+    }
     return run('wsl.exe', ['-d', this.distro, '--', 'sh', '-s'], { timeoutMs, input: script })
   }
   async close(): Promise<void> {}
 }
 
-/** Distribution names from `wsl.exe -l -q` (UTF-16 output on most builds). */
+/** Distribution names from `wsl.exe -l -q --running` (UTF-16 output on most builds). */
 export function parseWslList(text: string): string[] {
   return text
     .replace(/\u0000/g, '')
@@ -317,7 +287,7 @@ export function parseWslList(text: string): string[] {
 
 export async function listWslDistros(): Promise<string[]> {
   if (process.platform !== 'win32' || !(await has('wsl.exe'))) return []
-  const r = await run('wsl.exe', ['-l', '-q'], { timeoutMs: 4000, env: { ...process.env, WSL_UTF8: '1' } })
+  const r = await run('wsl.exe', ['-l', '-q', '--running'], { timeoutMs: 4000, env: { ...process.env, WSL_UTF8: '1' } })
   return r.code === 0 ? parseWslList(r.stdout) : []
 }
 
@@ -329,7 +299,8 @@ export class RemoteCollector {
   private nvidia: boolean | null = null
   private hasHybridDgpu = false
   private os: 'linux' | 'darwin' | 'win32' | null = null
-  private prevWinProcs: { at: number; list: WinProcSample[]; cores: number } | null = null
+  private winCores = 1
+  private prevWinProcs: { at: number; list: WinProcSample[] } | null = null
 
   constructor(transport: Transport) {
     this.transport = transport
@@ -340,6 +311,7 @@ export class RemoteCollector {
     this.nvidia = null
     this.hasHybridDgpu = false
     this.os = null
+    this.winCores = 1
     this.prevWinProcs = null
   }
 
@@ -357,6 +329,7 @@ export class RemoteCollector {
     if (!result) return { ok: false, error: 'offline', message: 'Windows SSH unreadable sample' }
     this.counters = result.counters
     this.os = 'win32'
+    this.winCores = result.info.cores
     if (wantNvidia) {
       this.nvidia = result.caps.gpuSource === 'nvidia'
       this.hasHybridDgpu = !!result.caps.hasHybridDgpu
@@ -448,9 +421,8 @@ export class RemoteCollector {
       const now = Date.now()
       const list = parseWinProcs(r.stdout)
       const prev = this.prevWinProcs
-      const cores = this.counters?.staticInfo?.nproc ?? prev?.cores ?? 1
-      this.prevWinProcs = { at: now, list, cores }
-      return winProcRows(prev?.list ?? [], list, prev ? (now - prev.at) / 1000 : 0, cores)
+      this.prevWinProcs = { at: now, list }
+      return winProcRows(prev?.list ?? [], list, prev ? (now - prev.at) / 1000 : 0, this.winCores)
     }
     const r = await this.transport.exec(remoteProcsScript(), 8000)
     const [head, ...rest] = r.stdout.split('\n')
@@ -462,11 +434,14 @@ export class RemoteCollector {
 export interface BasicReading {
   metrics: Metrics
   cores: number
+  windowsSampleAt?: number
+  needsDelta?: boolean
 }
 
 export function parseOrcaDiagnostics(json: string, now: number): BasicReading | null {
   try {
-    const host = JSON.parse(json)?.result?.host as
+    const result = JSON.parse(json)?.result
+    const host = result?.host as
       | { totalMemory?: number; availableMemory?: number; usedMemory?: number; cpuCoreCount?: number; loadAverage1m?: number }
       | undefined
     if (!host) return null
@@ -476,18 +451,50 @@ export function parseOrcaDiagnostics(json: string, now: number): BasicReading | 
     if (!Number.isFinite(rawUsed)) return null
     const used = Math.max(0, Math.min(total, rawUsed))
     const rawCores = Number(host.cpuCoreCount)
-    const cores = Number.isFinite(rawCores) && rawCores > 0 ? Math.round(rawCores) : 1
+    const cores = Number.isFinite(rawCores) && rawCores > 0 ? Math.max(1, Math.round(rawCores)) : 1
+    // Orca 1.4.327 adds Electron percentages to single-core process percentages.
+    // A populated renderer or browser identifies Desktop. Headless orcad has
+    // empty Electron metrics and uses the process sweep for its own PID too.
+    const valid = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+    const normalize = (v: number) => Math.min(100, v / cores)
+    const worktreeCpu: { id: string; cpu: number }[] = []
+    let sum = 0, count = 0
+    for (const row of Array.isArray(result.worktrees) ? result.worktrees : []) {
+      if (!valid(row?.cpu)) continue
+      sum += row.cpu
+      count++
+      if (typeof row.worktreeId === 'string') worktreeCpu.push({ id: row.worktreeId, cpu: normalize(row.cpu) })
+    }
+    const windows = result.processMemoryMetric === 'working-set'
+    const desktop = result.app?.renderer?.memory > 0 || result.browserProcesses?.memory > 0
+    const app = valid(result.app?.cpu) ? result.app.cpu : 0
+    const browser = valid(result.browserProcesses?.cpu) ? result.browserProcesses.cpu : 0
+    // app.other may also include the PTY daemon measured in single-core units.
+    // The API cannot split it from Electron helpers. Scale that mixed bucket
+    // conservatively, preserving the normalized main, renderer and browser.
+    const other = valid(result.app?.other?.cpu) ? result.app.other.cpu : 0
+    const electron = desktop ? Math.max(0, app - other) + browser : 0
+    // totalCpu already includes the terminal trees. Only reconstruct the total
+    // for legacy responses where it is missing. Never add a worktree twice.
+    const totalCpu = valid(result.totalCpu) ? result.totalCpu
+      : count || valid(result.app?.cpu) ? app + browser + sum : null
+    const orcaCpu = totalCpu == null ? null
+      : Math.min(100, electron + Math.max(0, totalCpu - electron) / cores)
+    const needsDelta = windows && sum === 0 && (!desktop || count > 0 || result.unattributedTerminalCount > 0)
     const rawLoad = host.loadAverage1m != null ? Number(host.loadAverage1m) : Number.NaN
     const l1 = Number.isFinite(rawLoad) && rawLoad >= 0 ? rawLoad : null
     return {
       cores,
+      ...(windows && valid(result.collectedAt) ? { windowsSampleAt: result.collectedAt } : {}),
+      ...(needsDelta ? { needsDelta } : {}),
       metrics: {
         at: now,
-        // Basic mode has no CPU usage, only the load average.
         cpu: null,
+        orcaCpu,
+        ...(worktreeCpu.length ? { worktreeCpu } : {}),
         cores: null,
         cpuSplit: null,
-        load: l1 != null ? [l1, l1, l1] : null,
+        load: !windows && l1 != null ? [l1, l1, l1] : null,
         mem: { totalBytes: total, usedBytes: used, cacheBytes: 0, swapTotalBytes: 0, swapUsedBytes: 0, quota: null },
         temps: [],
         disks: [],
@@ -513,9 +520,28 @@ export const runtimeEnvironment = (hostId: string): string | null => {
 
 export { resolveOrcaCli }
 
-export async function orcaBasic(environment: string, now = Date.now(), cliPath = resolveOrcaCli()): Promise<{ ok: true; reading: BasicReading; ms?: number } | { ok: false; message: string }> {
-  const r = await run(cliPath, ['diagnostics', 'memory', '--json', '--environment', environment], { timeoutMs: 15_000 })
+export async function orcaBasic(
+  environment: string, now = Date.now(), cliPath = resolveOrcaCli(), signal?: AbortSignal, execute = run
+): Promise<{ ok: true; reading: BasicReading; ms?: number } | { ok: false; message: string }> {
+  const args = ['diagnostics', 'memory', '--json', '--environment', environment]
+  const parse = (r: ExecResult) => !r.timedOut && r.code === 0 ? parseOrcaDiagnostics(r.stdout, now) : null
+  const r = await execute(cliPath, args, { timeoutMs: 15_000, signal })
   if (r.missing) return { ok: false, message: 'orca CLI not found' }
-  const reading = r.code === 0 ? parseOrcaDiagnostics(r.stdout, now) : null
-  return reading ? { ok: true, reading, ms: r.ms } : { ok: false, message: shortError(r) }
+  const first = parse(r)
+  if (!first) return { ok: false, message: shortError(r) }
+  if (!first.needsDelta || first.windowsSampleAt == null) return { ok: true, reading: first, ms: r.ms }
+
+  // Windows process counters need two snapshots 250 ms to 10 s apart. Our
+  // regular 30 s interval always expires the baseline on a quiet host.
+  await delay(350, undefined, { signal }).catch(() => undefined)
+  if (signal?.aborted) return { ok: false, message: 'cancelled' }
+  const next = await execute(cliPath, args, { timeoutMs: 8000, signal })
+  const second = parse(next)
+  const dt = (second?.windowsSampleAt ?? 0) - first.windowsSampleAt
+  if (second && dt >= 250 && dt <= 10_000) return { ok: true, reading: second, ms: next.ms }
+  // Retain valid memory when the CPU delta is unavailable.
+  const reading = second ?? first
+  reading.metrics.orcaCpu = null
+  delete reading.metrics.worktreeCpu
+  return { ok: true, reading, ms: second ? next.ms : r.ms }
 }

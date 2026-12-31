@@ -22,7 +22,7 @@ import type {
   ViewMode
 } from '../shared/types.ts'
 
-export type SparkMetric = 'cpu' | 'mem' | 'gpu' | 'net'
+export type SparkMetric = 'cpu' | 'mem' | 'gpu' | 'net' | 'tx'
 
 export interface SparkHover {
   hostId: string
@@ -42,9 +42,6 @@ export interface Ui {
   sparkHover: SparkHover | null
   ovQuery: string
   hostQuery: string
-  testResult: Record<string, { ok: boolean; t: string; busy?: boolean }>
-  bindDraft: Record<string, string>
-  probing: boolean
   toast: string | null
   notice: { t: string; kind: 'warn' | 'info' } | null
   configMsg: { t: string; ok: boolean } | null
@@ -64,7 +61,6 @@ export interface State {
   focusId: string
   trackedId: string | null
   hosts: HostView[]
-  sshCandidates: string[]
   history: Map<string, HistPoint[]>
   diag: DiagPayload | null
   ledger: LedgerRow[]
@@ -86,7 +82,6 @@ export const S: State = {
   focusId: 'local',
   trackedId: null,
   hosts: [],
-  sshCandidates: [],
   history: new Map(),
   diag: null,
   ledger: [],
@@ -104,9 +99,6 @@ export const S: State = {
     sparkHover: null,
     ovQuery: '',
     hostQuery: '',
-    testResult: {},
-    bindDraft: {},
-    probing: false,
     toast: null,
     notice: null,
     configMsg: null,
@@ -130,7 +122,6 @@ export function applySnapshot(s: Snapshot): void {
   S.focusId = s.focusId
   S.trackedId = s.trackedId
   S.hosts = s.hosts
-  S.sshCandidates = Array.isArray(s.sshCandidates) ? s.sshCandidates : []
   S.history = new Map(Object.entries(s.history ?? {}).map(([id, cols]) => [id, columnsToPoints(cols)]))
   S.diag = s.diag
   S.ledger = s.ledger
@@ -147,7 +138,12 @@ export function applyDelta(d: SnapshotDelta): void {
   for (const h of d.hosts) {
     const i = byId.get(h.id)
     if (i == null) S.hosts.push(h)
-    else S.hosts[i] = h
+    else {
+      if (h.kind === 'paired' && S.hosts[i].caps.transport !== h.caps.transport) {
+        for (const p of S.history.get(h.id) ?? []) p.cpu = null
+      }
+      S.hosts[i] = h
+    }
   }
   if (d.removed.length) {
     S.hosts = S.hosts.filter((h) => !d.removed.includes(h.id))
@@ -172,7 +168,6 @@ export function applyDelta(d: SnapshotDelta): void {
   S.ledger = d.ledger
   if (d.prefs) S.prefs = normalizePrefs(d.prefs)
   if (d.notice !== undefined) S.workerNotice = d.notice
-  if (Array.isArray(d.sshCandidates)) S.sshCandidates = d.sshCandidates
 }
 
 /** Merges full-resolution on-demand columnar history while preserving any newer delta points. */
@@ -228,7 +223,7 @@ export function chartNow(h: HostView): number {
 export function diagList(h: HostView): { k: DiagKind; label: string }[] {
   if (h.status !== 'full' || !h.metrics) return []
   return [
-    { k: 'procs', label: L('进程', 'Processes') },
+    ...(h.caps.transport === 'monitor-agent' ? [] : [{ k: 'procs' as const, label: L('进程', 'Processes') }]),
     { k: 'disk', label: L('磁盘', 'Disk') },
     { k: 'cores', label: L('分核', 'Cores') },
     { k: 'sensors', label: L('传感器', 'Sensors') }

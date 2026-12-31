@@ -2,9 +2,9 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "device-monitor",
-  "name": "Vitals",
+  "name": "Monitor",
   "version": "0.1.4",
-  "description": "Live CPU, memory, temperature, disk, GPU, battery and network for this machine and every SSH, WSL and paired host Orca reaches, power-aware, in the sidebar and the status bar.",
+  "description": "Monitor CPU, memory, drives, traffic and GPU locally or on paired Windows hosts with the optional read-only agent. Includes a Windows floating HUD.",
   "author": { "name": "uiuing", "url": "https://github.com/uiuing" },
   "repository": "https://github.com/uiuing/orca-device-monitor",
   "homepage": "https://github.com/uiuing/orca-device-monitor",
@@ -12,12 +12,12 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "Vitals card for GPU Node in light, in front of the dark panel with Ubuntu Server and the status bar item GPU Node: CPU 31% · Mem 58%."
+    "alt": "Monitor card for GPU Node in light, in front of the dark panel with Ubuntu Server and the status bar item GPU Node: CPU 31% · Mem 58%."
   },
   "screenshots": [
     {
       "path": "assets/shot-1-overview-light.png",
-      "alt": "Light overview of GPU Node, Mac Studio and Ubuntu Server with trend lines, temperatures, disk capacity and SSH latency.",
+      "alt": "Light overview of GPU Node, Mac Studio and Ubuntu Server with trend lines, temperatures, disk capacity and memory.",
       "caption": "Compare local and remote workloads and see how much space is left on each drive."
     },
     {
@@ -50,11 +50,17 @@
   ],
   "contributes": {
     "panels": [
-      { "id": "device-monitor", "title": "Vitals", "icon": "gauge", "entry": "dist/panel.html", "ui": "html", "whenHidden": "close" }
+      { "id": "device-monitor", "title": "Monitor", "icon": "gauge", "entry": "dist/panel.html", "ui": "html", "whenHidden": "close" }
     ],
     "commands": [
-      { "id": "devmon.statusBarClick", "title": "Vitals: Status bar action" },
-      { "id": "devmon.refresh", "title": "Vitals: Refresh all devices" }
+      { "id": "devmon.statusBarClick", "title": "Monitor: Status bar action" },
+      { "id": "devmon.slot1", "title": "Monitor: Show device 2" },
+      { "id": "devmon.slot2", "title": "Monitor: Show device 3" },
+      { "id": "devmon.slot3", "title": "Monitor: Show device 4" },
+      { "id": "devmon.slot4", "title": "Monitor: Show device 5" },
+      { "id": "devmon.slot5", "title": "Monitor: Show device 6" },
+      { "id": "devmon.toggleHud", "title": "Monitor: Toggle Floating HUD" },
+      { "id": "devmon.refresh", "title": "Monitor: Refresh all devices" }
     ],
     "events": [{ "on": "workspace.changed" }, { "on": "agent.status.changed" }],
     "settings": [
@@ -70,13 +76,18 @@
       {
         "key": "statusBarEnabled",
         "title": "Show in status bar",
-        "description": "Show the tracked device's vitals in Orca's status bar.",
+        "description": "Show Monitor readings in Orca's status bar.",
         "type": "boolean",
         "default": true
       }
     ],
     "statusBarItems": [
-      { "id": "devmon-summary", "text": "Vitals", "icon": "activity", "tone": "neutral", "tooltip": "Vitals", "alignment": "right", "command": "devmon.statusBarClick" }
+      { "id": "devmon-summary", "text": "Monitor", "icon": "activity", "tone": "neutral", "tooltip": "Monitor", "alignment": "right", "command": "devmon.statusBarClick" },
+      { "id": "devmon-device-1", "text": "…", "alignment": "right", "command": "devmon.slot1" },
+      { "id": "devmon-device-2", "text": "…", "alignment": "right", "command": "devmon.slot2" },
+      { "id": "devmon-device-3", "text": "…", "alignment": "right", "command": "devmon.slot3" },
+      { "id": "devmon-device-4", "text": "…", "alignment": "right", "command": "devmon.slot4" },
+      { "id": "devmon-device-5", "text": "…", "alignment": "right", "command": "devmon.slot5" }
     ]
   }
 }

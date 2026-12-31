@@ -2,6 +2,12 @@
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v))
 export const f1 = (v: number): string => (Math.round(v * 10) / 10).toFixed(1)
+// Light Orca workloads often use a fraction of one percent of a many-core host.
+export function pairedCpuPct(v: number | null): string {
+  if (v == null || v <= 0 || v >= 10 || !Number.isFinite(v)) return pct(v)
+  if (v >= 1) return Number(v.toFixed(1)) + '%'
+  return v < 0.01 ? '<0.01%' : v.toFixed(2) + '%'
+}
 export const pct = (v: number | null | undefined): string => (v == null || !Number.isFinite(v) ? '—' : `${Math.round(v)}%`)
 
 export const GIB = 1024 ** 3

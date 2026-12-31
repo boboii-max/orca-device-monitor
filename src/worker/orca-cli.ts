@@ -98,8 +98,8 @@ export function resolveOrcaCli(opts: ResolveCliOptions = {}): string {
 
   if (platform === 'linux') {
     const candidates = [
-      join(home, '.orca', 'cli', 'bin', 'orca'),
-      join(home, '.config', 'orca', 'cli', 'bin', 'orca'),
+      posix.join(home, '.orca', 'cli', 'bin', 'orca'),
+      posix.join(home, '.config', 'orca', 'cli', 'bin', 'orca'),
       '/opt/orca-server/orcad/bin/orca',
       '/opt/orca-server/bin/orca-ide',
       '/usr/local/bin/orca'
@@ -117,7 +117,8 @@ export function resolveOrcaCli(opts: ResolveCliOptions = {}): string {
     const userProfile = env.USERPROFILE || home
     const candidates = [
       win32Path.join(localAppData, 'Programs', 'Orca', 'resources', 'bin', 'orca.exe'),
-      win32Path.join(userProfile, '.orca', 'cli', 'bin', 'orca.exe')
+      win32Path.join(userProfile, '.orca', 'cli', 'bin', 'orca.exe'),
+      win32Path.join(env.ProgramFiles || 'C:\\Program Files', 'Orca', 'resources', 'bin', 'orca.exe')
     ]
     for (const p of candidates) {
       if (isExec(p)) return p
@@ -371,9 +372,17 @@ export async function discoverOrcaCli(cliPath = resolveOrcaCli()): Promise<OrcaC
     run(cliPath, ['environment', 'list', '--json'], { timeoutMs: 4000 }),
     run(cliPath, ['host', 'list', '--json'], { timeoutMs: 4000 })
   ])
-  const envs = envRes.code === 0 ? parseOrcaEnvironments(envRes.stdout) : []
-  const excluded = envRes.code === 0 ? parseExcludedOrcaEnvironments(envRes.stdout) : []
-  const hosts = hostRes.code === 0 ? parseOrcaHosts(hostRes.stdout) : []
+  // A failed half of this pair cannot safely replace a previous mapping.
+  for (const [key, res] of [['environments', envRes], ['hosts', hostRes]] as const) {
+    if (res.timedOut || res.missing || res.code !== 0) throw new Error('Orca discovery unavailable: ' + key)
+    const json = JSON.parse(res.stdout)
+    if (json?.ok === false || !Array.isArray(Array.isArray(json) ? json : json?.result?.[key] ?? json?.[key])) {
+      throw new Error('Invalid Orca discovery response: ' + key)
+    }
+  }
+  const envs = parseOrcaEnvironments(envRes.stdout)
+  const excluded = parseExcludedOrcaEnvironments(envRes.stdout)
+  const hosts = parseOrcaHosts(hostRes.stdout)
   return mergeOrcaDiscovery(envs, hosts, excluded)
 }
 

@@ -8,7 +8,10 @@ import type { GpuInfo, TempReading } from '../../shared/types.ts'
 
 export type NvidiaExec = (cmd: string, args: string[], o: ExecOptions) => Promise<ExecResult>
 
+export const GPU_EXPIRY_MS = 90_000
+
 export class NvidiaGate {
+  private sampledAt = 0
   private cache: GpuInfo | null = null
   private oneShot: { at: number; gpu: GpuInfo } | null = null
   private readonly exec: NvidiaExec
@@ -25,12 +28,19 @@ export class NvidiaGate {
   async read(now: number, hybrid: boolean, allowed: boolean, once: boolean): Promise<GpuInfo | null> {
     // Only pause automatic polling on hybrid laptops; desktops/servers always poll at the active cadence.
     const auto = !hybrid || allowed
+    if (now < this.sampledAt || now - this.sampledAt >= GPU_EXPIRY_MS) {
+      this.cache = null
+      this.oneShot = null
+    }
     let fresh: GpuInfo | null = null
     if (auto || once) {
       const r = await this.exec('nvidia-smi', NVIDIA_QUERY.split(' '), { timeoutMs: 2500 })
-      if (r.code === 0) {
+      if (r.code === 0 && !r.timedOut) {
         fresh = parseNvidiaSmi(r.stdout)
-        if (fresh) this.cache = fresh
+        if (fresh) {
+          this.cache = fresh
+          this.sampledAt = now
+        }
       }
     }
     if (auto) {

@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { HOTTEST_COOLDOWN_MS, pickTarget, statusItems, STATUS_ITEM_IDS, summary, TEXT_MAX, TIP_MAX, tooltip, type StatusContext } from '../src/shared/statusbar.ts'
-import { customHostId, defaultPrefs, migratePrefsToV6, normalizePrefs, PREFS_KEY, setPath, validSshHost, type Prefs } from '../src/shared/prefs.ts'
+import { defaultPrefs, migratePrefsToV6, normalizePrefs, PREFS_KEY, setPath, validSshHost, type Prefs } from '../src/shared/prefs.ts'
 import { activeAgents, aliasOf, attention, batterySev, hostMatches, hostOverrideOf, hostSevs, hostWorst, pressure, railCap, railHosts, sevOf, tempSevOf, thermalNorm, thermalSev, visibleHosts } from '../src/shared/health.ts'
 import { jsLen, middleEllipsis } from '../src/shared/format.ts'
 import { cadenceAc, GIB, host, metrics, powerAc } from './helpers.ts'
@@ -63,7 +63,7 @@ function checkLimits(items: ReturnType<typeof statusItems>): void {
 }
 
 test('quiet default (alerts.enabled=false): status bar strictly follows checked fields with neutral tone even at 95°C / 95% disk', () => {
-  assert.deepEqual(STATUS_ITEM_IDS, ['devmon-summary'])
+  assert.deepEqual(STATUS_ITEM_IDS, manifest.contributes.statusBarItems.map((s: { id: string }) => s.id))
   const d = defaultPrefs()
   assert.equal(d.alerts.enabled, false, 'threshold alerts are off by default in v6')
   assert.equal(d.statusBar.fields.temp, false, 'CPU temp is off by default in status bar')
@@ -341,7 +341,7 @@ test('device names up to 16 characters show in full and longer ones keep head an
   assert.equal(long.length, 24)
   assert.equal(textFor(long), 'render-farm-…de1: CPU 20% · Mem 38%')
   assert.equal('render-farm-…de1'.length, 16)
-  assert.equal(textFor('Ubuntu Server', { status: 'auth', metrics: null }), 'Ubuntu Server: SSH auth failed')
+  assert.equal(textFor('Ubuntu Server', { status: 'auth', metrics: null }), 'Ubuntu Server: Auth failed')
   assert.equal(textFor('Ubuntu Server', { status: 'probing', metrics: null }), 'Ubuntu Server: probing')
 })
 
@@ -410,7 +410,7 @@ test('tooltip uses inline separator, stays ≤256 chars, retains real readings w
   assert.ok(jsLen(tipQuiet) <= TIP_MAX)
   assert.doesNotMatch(tipQuiet, /[\r\n]/, 'tooltip stays single-line')
   assert.ok(tipQuiet.includes(' | '))
-  assert.match(tipQuiet, /^kubernetes-production/)
+  assert.match(tipQuiet, /^Monitor · kubernetes-production/)
   assert.match(tipQuiet, /CPU: 97%/)
   assert.match(tipQuiet, /RAM: /)
   assert.match(tipQuiet, /CPU 99°C/)
@@ -431,14 +431,14 @@ test('down hosts: offline and auth failures are danger with a reason', () => {
   const auth = host('ssh:dev', { status: 'auth', metrics: null })
   const [a] = statusItems(ctx({ locale: 'zh-CN' }), auth)
   assert.equal(a.tone, 'danger')
-  assert.equal(a.text, 'dev: SSH 鉴权失败')
+  assert.equal(a.text, 'dev: 鉴权失败')
   checkLimits([o, a])
 })
 
-test('basic mode shows memory and load, never a CPU number', () => {
+test('basic mode omits unavailable CPU for legacy diagnostics', () => {
   const b = host('runtime:gpu-box', { kind: 'paired', status: 'basic', metrics: metrics({ cpu: null, load: [7.5, 7.5, 7.5], temps: [], disks: [] }) })
   const [s] = statusItems(ctx({ locale: 'en-US' }), b)
-  assert.match(s.text, /^gpu-box\(Basic\): Mem 38% · Load 7\.50$/)
+  assert.match(s.text, /^gpu-box\(Paired\): Mem 38% · Load 7\.50$/)
   assert.equal(s.icon, 'cloud')
 })
 
@@ -563,8 +563,8 @@ test('devmon.prefs.v6 normalization and clean migration from v5, v4, v3, v2 and 
   assert.equal(migratedFromV5.statusBar.fields.gpu, true)
   assert.equal(migratedFromV5.display.tempUnit, 'F')
   assert.equal(migratedFromV5.display.chartWindow, '6h')
-  assert.deepEqual(migratedFromV5.hosts.overrides, { 'runtime:ubuntu-1': { alias: 'Ubuntu Lab', sshHost: 'ubuntu' } })
-  assert.deepEqual(migratedFromV5.hosts.customSshHosts, [{ id: 'custom:lab', alias: 'lab', sshHost: 'pi@10.0.0.5' }])
+  assert.deepEqual(migratedFromV5.hosts.overrides, { 'runtime:ubuntu-1': { alias: 'Ubuntu Lab' } })
+  assert.ok(!('customSshHosts' in migratedFromV5.hosts))
 
   // v4..v1 -> v6: preserves hosts & tempUnit, resets old defaults to v6 defaults
   const migrated = migratePrefsToV6(
@@ -607,15 +607,15 @@ test('devmon.prefs.v6 normalization and clean migration from v5, v4, v3, v2 and 
   assert.deepEqual(migrated.hosts.order, ['local', 'runtime:ubuntu-1', 'custom:lab'])
   assert.deepEqual(migrated.hosts.pinnedIds, ['runtime:ubuntu-1'])
   assert.deepEqual(migrated.hosts.hiddenIds, ['ssh:old'])
-  assert.deepEqual(migrated.hosts.overrides, { 'runtime:ubuntu-1': { alias: 'Ubuntu Lab', sshHost: 'ubuntu' } })
-  assert.deepEqual(migrated.hosts.customSshHosts, [{ id: 'custom:lab', alias: 'lab', sshHost: 'pi@10.0.0.5' }])
+  assert.deepEqual(migrated.hosts.overrides, { 'runtime:ubuntu-1': { alias: 'Ubuntu Lab' } })
+  assert.ok(!('customSshHosts' in migrated.hosts))
 
   // Legacy runtime:<envName> override fallback for paired hosts keyed by runtime:<envId>
   const pairedHost = host('runtime:env-uuid-ubuntu', { kind: 'paired', name: 'Ubuntu' })
   const legacyPrefs = setPath(defaultPrefs(), 'hosts.overrides', {
     'runtime:Ubuntu': { alias: 'Ubuntu Lab', sshHost: 'ubuntu-ssh' }
   })
-  assert.deepEqual(hostOverrideOf(legacyPrefs, pairedHost), { alias: 'Ubuntu Lab', sshHost: 'ubuntu-ssh' })
+  assert.deepEqual(hostOverrideOf(legacyPrefs, pairedHost), { alias: 'Ubuntu Lab' })
   assert.equal(aliasOf(legacyPrefs, pairedHost), 'Ubuntu Lab')
   const directPrefs = setPath(legacyPrefs, 'hosts.overrides', {
     'runtime:Ubuntu': { alias: 'Ubuntu Lab', sshHost: 'ubuntu-ssh' },
@@ -643,7 +643,7 @@ test('devmon.prefs.v6 normalization and clean migration from v5, v4, v3, v2 and 
   assert.equal(junk.statusBar.trackMode, 'pin-device')
   assert.equal(junk.statusBar.fields.cpu, true)
   assert.deepEqual(junk.hosts.overrides['ssh:a'], { alias: 'Production API server nu' })
-  assert.deepEqual(junk.hosts.customSshHosts, [{ id: 'custom:lab', alias: 'lab', sshHost: 'pi@10.0.0.5' }])
+  assert.ok(!('customSshHosts' in junk.hosts))
   assert.equal(validSshHost('-oProxyCommand=x'), false)
   assert.equal(validSshHost('user@host name'), false)
   assert.equal(validSshHost('user@-oProxyCommand=x'), false)
@@ -652,8 +652,6 @@ test('devmon.prefs.v6 normalization and clean migration from v5, v4, v3, v2 and 
   assert.equal(validSshHost('a@b@c'), false)
   assert.equal(validSshHost('user@prod-01.internal'), true)
   assert.equal(validSshHost('prod-alias'), true)
-  assert.equal(customHostId('My Lab Box!'), 'custom:my-lab-box')
-  assert.notEqual(customHostId('生产服务器'), customHostId('测试服务器'))
   const round: Prefs = normalizePrefs(JSON.parse(JSON.stringify(junk)))
   assert.deepEqual(round, junk)
   assert.deepEqual(normalizePrefs(null), d)
@@ -725,4 +723,23 @@ test('thermalSev, thermalNorm and pressure honor all four component threshold ti
   assert.equal(thermalSev(alertsOn, batCrit), 'crit')
   assert.ok(thermalNorm(batOk) < 75 && thermalNorm(batWarn) >= 75 && thermalNorm(batCrit) >= 92)
   assert.equal(pressure(batCrit)?.k, 'temp')
+})
+
+test('six stable status slots prioritize local and pins, respect hidden devices and opt-out', () => {
+  const hosts = [host('local'), ...Array.from({ length: 9 }, (_, i) => host('runtime:RemoteBox' + i, { kind: 'paired', status: 'basic', metrics: metrics({ cpu: null, orcaCpu: 20 }) }))]
+  const prefs = defaultPrefs()
+  prefs.hosts.pinnedIds = ['runtime:RemoteBox7']
+  prefs.hosts.hiddenIds = ['runtime:RemoteBox0']
+  const items = statusItems(ctx({ prefs, hosts }), hosts[2])
+  assert.equal(items.length, 6)
+  assert.deepEqual(items.map((i) => i.id), STATUS_ITEM_IDS)
+  assert.equal(items[0].text, 'Local C:20% M:38%')
+  assert.equal(items[1].text, 'RB7 Orca CPU 20% M:38%')
+  assert.match(items[1].tooltip, /Orca CPU/)
+  assert.match(items[2].text, /^RB1 /)
+  hosts[2].metrics!.orcaCpu = 0.052
+  assert.match(statusItems(ctx({ prefs, hosts }), hosts[2])[2].text, /Orca CPU 0\.05%/)
+  checkLimits(items)
+  prefs.statusBar.multi = false
+  assert.equal(statusItems(ctx({ prefs, hosts }), hosts[2]).length, 1)
 })

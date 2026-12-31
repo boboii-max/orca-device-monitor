@@ -68,6 +68,7 @@ export function dgpuAllowed(p: PolicyInput): boolean {
 export interface HostRole {
   isLocal: boolean
   isTracked: boolean
+  resident?: boolean
   isStage: boolean
   onRail: boolean
   down: boolean
@@ -87,6 +88,9 @@ export interface FleetContext {
  */
 export function periodOf(c: Cadence, role: HostRole, ctx: FleetContext): number | null {
   if (role.hidden || role.down) return null
+  if (role.resident && (!ctx.panelOpen || (c.others == null && !role.isLocal && !role.isStage))) {
+    return Math.max(30, c.tracked ?? 30)
+  }
   if (!ctx.panelOpen) {
     if (role.isTracked) return role.isLocal ? c.local : c.tracked
     if (c.others == null) return null

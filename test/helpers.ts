@@ -42,8 +42,6 @@ export function host(id: string, over: Partial<HostView> = {}): HostView {
     agents: [],
     workspaces: [],
     period: 5,
-    custom: false,
-    sshHost: null,
     ...over
   }
 }

@@ -19,6 +19,11 @@ export class Ring {
     if (drop) this.pts.splice(0, drop)
   }
 
+  /** Process estimates and host-wide percentages cannot share a CPU curve. */
+  clearCpu(): void {
+    for (const point of this.pts) point.cpu = null
+  }
+
   all(): HistPoint[] {
     return this.pts.slice()
   }

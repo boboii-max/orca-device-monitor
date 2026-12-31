@@ -2,8 +2,9 @@
 // bar and the snapshot the panel draws. Orca's API and the collectors come in through `Deps`,
 // so tests drive the whole engine with fakes and a manual clock.
 
+import type { AgentReading } from './monitor-agent.ts'
 import { hostname } from 'node:os'
-import { aliasOf, hostOverrideOf, hostSevs, hostWorst, isDown, isHidden, memPct, railHosts, visibleHosts } from '../shared/health.ts'
+import { aliasOf, hostSevs, hostWorst, isDown, isHidden, memPct, railHosts, visibleHosts } from '../shared/health.ts'
 import { emptyHistColumns } from '../shared/history.ts'
 import { normLocale, tr } from '../shared/i18n.ts'
 import {
@@ -18,10 +19,9 @@ import {
   PREFS_KEY,
   REALTIME_AUTO_REVERT_MIN,
   setPath,
-  validSshHost,
   type Prefs
 } from '../shared/prefs.ts'
-import { pickTarget, statusItems, STATUS_ITEM_IDS, type StatusItem } from '../shared/statusbar.ts'
+import { pickTarget, residentHosts, statusItems, STATUS_ITEM_IDS, type StatusItem } from '../shared/statusbar.ts'
 import type {
   AgentView,
   Cadence,
@@ -42,7 +42,7 @@ import { AlertGate } from './alerts.ts'
 import { defaultCaps } from './caps.ts'
 import type { LocalCollector, LocalSample } from './collectors/local.ts'
 import { liveChildren } from './exec.ts'
-import { isGitHostingDomain, type ExcludedOrcaEnv, type OrcaCliDiscovery, type OrcaEnvEntry } from './orca-cli.ts'
+import { type ExcludedOrcaEnv, type OrcaCliDiscovery, type OrcaEnvEntry } from './orca-cli.ts'
 import { backoffSec, cadence, isTimeJump, ledger, localPowerCheckSec, periodOf, realtimeRevert, type PolicyInput } from './policy.ts'
 import { cleanupControlDir, runtimeEnvironment, SSH_CLOSE_TIMEOUT_MS, type orcaBasic, type RemoteCollector, type SampleOutcome } from './remote.ts'
 import type { RemoteResult } from './collectors/remote-script.ts'
@@ -93,20 +93,19 @@ export interface Deps {
   listAgents(workspaceId: string): Promise<AgentRow[] | null>
   focusedWorkspace(): Promise<string | null>
   notify(title: string, body: string): Promise<void>
-  /** Resolves false when the client has no status bar (Orca Web, headless). */
-  statusBarUpdate(item: { id: string; visible: boolean } & Partial<StatusItem>): Promise<boolean>
+  /** False means unsupported. Transient errors must not populate the cache. */
+  statusBarUpdate(item: { id: string; visible: boolean } & Partial<StatusItem>): Promise<boolean | 'retry'>
   post(event: string, payload: unknown): void
   local(): Promise<LocalCollector>
   /** Running WSL distributions on Windows. */
-  wslDistros(): Promise<string[]>
+  wslDistros(enabled: boolean): Promise<string[]>
   /** Paired servers and friendly local host name from the Orca CLI. */
   orcaDiscovery?: () => Promise<OrcaCliDiscovery>
-  /** Read-only non-wildcard host aliases read from ~/.ssh/config. */
-  sshConfigAliases?: () => Promise<string[]>
   /** Official Orca remote focus reader (`profile-state.db` via read-only `node:sqlite`). */
   readOrcaFocus?: () => Promise<string | null>
-  remote(target: { kind: 'ssh'; dest: string } | { kind: 'wsl'; distro: string }): RemoteCollector
-  basic(environment: string): ReturnType<typeof orcaBasic>
+  remote(target: { kind: 'wsl'; distro: string }): RemoteCollector
+  monitor?(env: OrcaEnvEntry, signal: AbortSignal): Promise<AgentReading | null>
+  basic(environment: string, signal: AbortSignal): ReturnType<typeof orcaBasic>
   version: string
 }
 
@@ -116,13 +115,12 @@ interface HostState {
   view: HostView
   transport: Transport
   remote: RemoteCollector | null
-  remoteKey: string | null
   env: string | null
   ring: Ring
   failures: number
   nextAt: number
   inflight: boolean
-  /** The host was found by discovery this round (custom hosts are always kept). */
+  /** The host was found by discovery this round. */
   seen: boolean
   peaks: Map<string, number>
   nics: { iface: string; rxBps: number; txBps: number }[]
@@ -150,8 +148,6 @@ const emptyView = (id: string, kind: HostView['kind'], name: string): HostView =
   agents: [],
   workspaces: [],
   period: null,
-  custom: false,
-  sshHost: null
 })
 
 /** Orca's `hostId` of a workspace → the engine's host id. */
@@ -160,9 +156,9 @@ export function hostIdOf(orcaHostId: string | null | undefined): string {
   return orcaHostId
 }
 
-/** Display name of a discovered host id (`ssh:prod` → `prod`). */
+/** Display name of a discovered host id (`runtime:prod` → `prod`). */
 export function nameOf(id: string): string {
-  return id.replace(/^(ssh|runtime|wsl|custom):/, '') || id
+  return id.replace(/^(runtime|wsl):/, '') || id
 }
 
 export class Engine {
@@ -185,7 +181,6 @@ export class Engine {
   notice: Notice | null = null
   diag: DiagPayload | null = null
   statusBarSupported = true
-  sshCandidates: string[] = []
   seq = 0
   private noticeSeq = 0
   private localePersisted = false
@@ -194,10 +189,11 @@ export class Engine {
   private orcaFocusHostId: string | null = null
   private focusPollNextAt = 0
   private focusPollInflight = false
+  private lastDiscovery: OrcaCliDiscovery | null = null
+  private hudSubscribers = 0
   private localFriendlyName: string | null = null
   private envById = new Map<string, OrcaEnvEntry>()
   private envByName = new Map<string, OrcaEnvEntry>()
-  private sshHostById = new Map<string, string>()
   private excludedEnvById = new Map<string, ExcludedOrcaEnv>()
   private excludedEnvByName = new Map<string, ExcludedOrcaEnv>()
   private wslByLower = new Map<string, string>()
@@ -223,8 +219,10 @@ export class Engine {
   private removed = new Set<string>()
   private lastPosted = new Map<string, number>()
   private prefsDirty = false
-  private sshCandidatesDirty = false
   private sbCache = new Map<string, string>()
+  private sbRetries = new Map<string, { count: number; at: number }>()
+  private sbRetryTimer: unknown = null
+  private displayed = new Map<string, string>()
   private sbAccentUntil = 0
   private diagNextAt = 0
   private diagInflight = false
@@ -235,6 +233,7 @@ export class Engine {
   private agentsTimer: unknown = null
   private orcaRefreshPending = false
   private stopped = false
+  private readonly pairedAbort = new AbortController()
   private migratingSettings = false
   private workspaces: WorkspaceRow[] = []
 
@@ -323,6 +322,7 @@ export class Engine {
 
   async stop(): Promise<void> {
     this.stopped = true
+    this.pairedAbort.abort()
     for (const t of [...this.timers]) this.deps.clearTimer(t)
     this.timers.clear()
     this.timer = this.deltaTimer = this.closeTimer = this.leaseTimer = this.agentsTimer = null
@@ -355,7 +355,6 @@ export class Engine {
         view: emptyView(id, kind, name),
         transport: 'none',
         remote: null,
-        remoteKey: null,
         env: null,
         ring: new Ring(),
         failures: 0,
@@ -378,62 +377,16 @@ export class Engine {
     return aliasOf(this.prefs, h)
   }
 
-  /** Binds each remote host to its transport: SSH (alias / Orca target mapping), WSL, Orca basic mode, or none. */
+  /** Paired hosts always use Orca, even when legacy preferences contain a destination. */
   private bindTransport(h: HostState): void {
     const v = h.view
-    if (v.kind === 'local') return
-    const override = hostOverrideOf(this.prefs, v)?.sshHost
-    const custom = this.prefs.hosts.customSshHosts.find((c) => c.id === v.id)
-    const env = v.id.startsWith('runtime:') ? runtimeEnvironment(v.id) : null
-    let dest: string | null = override ?? custom?.sshHost ?? null
-    if (!dest && v.id.startsWith('ssh:')) {
-      const rawId = nameOf(v.id)
-      const mapped = this.sshHostById.get(rawId)
-      if (mapped && validSshHost(mapped)) dest = mapped
-      else if (validSshHost(rawId)) dest = rawId
+    if (v.kind === 'wsl') {
+      h.remote ??= this.deps.remote({ kind: 'wsl', distro: nameOf(v.id) })
+      h.transport = 'remote'
+    } else if (v.kind === 'paired') {
+      h.env = runtimeEnvironment(v.id)
+      h.transport = h.env ? 'basic' : 'none'
     }
-    if (!dest && env) {
-      const envEntry = this.envById.get(env)
-      const targetId = envEntry?.sshTargetId
-      const mapped = targetId ? this.sshHostById.get(targetId) : undefined
-      if (mapped && validSshHost(mapped)) dest = mapped
-    }
-    let key: string | null = null
-    if (v.kind === 'wsl') key = `wsl:${nameOf(v.id)}`
-    else if (dest) key = `ssh:${dest}`
-    if (key !== h.remoteKey) {
-      void h.remote?.transport.close().catch(() => undefined)
-      h.remote = key ? this.deps.remote(key.startsWith('wsl:') ? { kind: 'wsl', distro: nameOf(v.id) } : { kind: 'ssh', dest: dest! }) : null
-      h.remoteKey = key
-      h.failures = 0
-      h.nextAt = 0
-      if (v.status !== 'probing') v.status = 'probing'
-      v.error = null
-      this.dirty.add(v.id)
-    }
-    v.sshHost = dest
-    h.env = env
-    h.transport = h.remote ? 'remote' : env ? 'basic' : 'none'
-    if (h.transport === 'none') {
-      v.status = 'offline'
-      v.error = this.tr('未配置 SSH 目标', 'No SSH destination set')
-      v.retryInSec = null
-    }
-    const nextTransport: HostView['caps']['transport'] =
-      h.transport === 'basic'
-        ? 'orca-basic'
-        : v.kind === 'wsl'
-          ? 'wsl-exec'
-          : h.remote?.transport.transportKind ??
-            (process.platform === 'win32'
-              ? 'ssh-direct'
-              : v.caps.transport === 'ssh-direct'
-                ? 'ssh-direct'
-                : 'ssh-controlmaster')
-    if (v.caps.transport !== nextTransport || v.caps.hostKind !== v.kind) {
-      this.dirty.add(v.id)
-    }
-    v.caps = { ...v.caps, hostKind: v.kind, transport: nextTransport }
   }
 
   private decodeRuntimeKey(rawKey: string): string {
@@ -475,25 +428,22 @@ export class Engine {
     return raw
   }
 
-  /**
-   * Finds hosts: this machine, paired Orca servers (via CLI environment/host list),
-   * hosts of Orca workspaces, running WSL distributions, and user-added custom SSH hosts.
-   * Read-only `~/.ssh/config` aliases are exposed as candidates without auto-adding them.
-   */
+  /** Discover local, paired environments and running WSL distributions only. */
   async discover(): Promise<void> {
     this.discoverAt = this.deps.now()
-    for (const h of this.hosts.values()) if (h.view.kind !== 'local') h.seen = false
-    const [ws, orcaDisco, wslList, sshAliases] = await Promise.all([
+    const [ws, discovered, wslList] = await Promise.all([
       this.deps.listWorkspaces().catch(() => null),
       this.deps.orcaDiscovery ? this.deps.orcaDiscovery().catch(() => null) : Promise.resolve(null),
-      this.deps.wslDistros().catch(() => [] as string[]),
-      this.deps.sshConfigAliases ? this.deps.sshConfigAliases().catch(() => [] as string[]) : Promise.resolve([] as string[])
+      this.deps.wslDistros(this.prefs.hosts.showWsl).catch(() => [] as string[]),
     ])
+    if (this.stopped) return
     if (ws) this.workspaces = ws
+    if (discovered) this.lastDiscovery = discovered
+    const orcaDisco = this.lastDiscovery
+    for (const h of this.hosts.values()) if (h.view.kind !== 'local') h.seen = false
 
     this.envById.clear()
     this.envByName.clear()
-    this.sshHostById.clear()
     this.excludedEnvById.clear()
     this.excludedEnvByName.clear()
     this.wslByLower.clear()
@@ -507,9 +457,6 @@ export class Engine {
           localHost.view.name = orcaDisco.localName
           this.dirty.add('local')
         }
-      }
-      for (const sh of orcaDisco.sshHosts ?? []) {
-        if (sh.id && sh.name) this.sshHostById.set(sh.id, sh.name)
       }
       for (const ex of orcaDisco.excludedEnvs ?? []) {
         this.excludedEnvById.set(ex.id, ex)
@@ -530,35 +477,9 @@ export class Engine {
     for (const d of wslList) this.ensureHost(`wsl:${d}`, 'wsl', d)
     for (const w of this.workspaces) {
       const id = this.canonicalHostId(w.hostId)
-      if (id === 'local' || id.startsWith('wsl:')) continue
-      if (this.excludedRuntime(id)) continue
-      const kind: HostView['kind'] = id.startsWith('runtime:') ? 'paired' : 'ssh'
-      const env = id.startsWith('runtime:') ? this.envById.get(id.slice('runtime:'.length)) : undefined
-      const sshMappedName = id.startsWith('ssh:') ? this.sshHostById.get(nameOf(id)) : undefined
-      const displayName = env?.name ?? sshMappedName ?? nameOf(id)
-      const h = this.ensureHost(id, kind, displayName)
-      if ((env || sshMappedName) && h.view.name !== displayName) {
-        h.view.name = displayName
-        this.dirty.add(id)
-      }
-    }
-    for (const c of this.prefs.hosts.customSshHosts) {
-      const h = this.ensureHost(c.id, 'ssh', c.alias)
-      h.view.custom = true
-      h.view.name = c.alias
-    }
-
-    // Collect read-only ~/.ssh/config alias candidates for Settings & one-click paired-host binding.
-    const nextCandidates: string[] = []
-    const seenCand = new Set<string>()
-    for (const alias of sshAliases) {
-      if (!validSshHost(alias) || isGitHostingDomain(alias) || seenCand.has(alias)) continue
-      seenCand.add(alias)
-      nextCandidates.push(alias)
-    }
-    if (JSON.stringify(nextCandidates) !== JSON.stringify(this.sshCandidates)) {
-      this.sshCandidates = nextCandidates
-      this.sshCandidatesDirty = true
+      if (!id.startsWith('runtime:') || this.excludedRuntime(id)) continue
+      const env = this.envById.get(id.slice('runtime:'.length))
+      this.ensureHost(id, 'paired', env?.name ?? nameOf(id))
     }
 
     for (const [id, h] of [...this.hosts]) {
@@ -603,7 +524,7 @@ export class Engine {
       if (
         ws.some((w) => {
           const id = this.canonicalHostId(w.hostId)
-          return !known.has(id) && !this.excludedRuntime(id)
+          return id.startsWith('runtime:') && !known.has(id) && !this.excludedRuntime(id)
         })
       ) {
         await this.discover()
@@ -752,20 +673,42 @@ export class Engine {
     this.trackedId = t.host?.id ?? null
   }
 
+  private slots(): HostView[] {
+    const slots = residentHosts(this.prefs, this.views())
+    return slots.some((v) => v.kind === 'paired') ? slots : []
+  }
+
+  setHudSubscribers(n: number): void {
+    if (this.hudSubscribers === n) return
+    this.hudSubscribers = n
+    this.wake()
+  }
+
+  /** Read-only HUD projection. Never consumes panel deltas or includes process/workspace data. */
+  hudPayload() {
+    return { devices: this.visible().map((v) => ({
+      name: this.aliasOf(v).slice(0, 64), status: v.status,
+      cpu: v.metrics?.cpu ?? null, memory: memPct(v),
+      ...(v.status === 'basic' ? { orcaCpu: v.metrics?.orcaCpu ?? null } : {}),
+      gpu: v.metrics?.gpu?.paused ? null : v.metrics?.gpu?.util ?? null
+    })) }
+  }
+
   /** Seconds between samples for a host, ignoring whether it is down. */
   periodFor(h: HostState, c: Cadence): number | null {
     const v = h.view
     const vis = this.visible()
     const stageId = this.ui.stageId ?? this.focusId
     const onRail = this.ui.railIds.length ? this.ui.railIds.includes(v.id) : railHosts(this.prefs, vis, this.focusId, stageId, this.ui.width).shown.some((x) => x.id === v.id)
+    const resident = this.hudSubscribers > 0 || (this.statusBarSupported && this.slots().some((s) => s.id === v.id))
     const per = periodOf(
       c,
-      { isLocal: v.kind === 'local', isTracked: v.id === this.trackedId, isStage: this.panelOpen && v.id === stageId, onRail, down: false, hidden: isHidden(this.prefs, v.id) },
+      { resident, isLocal: v.kind === 'local', isTracked: v.id === this.trackedId, isStage: this.panelOpen && v.id === stageId, onRail, down: false, hidden: isHidden(this.prefs, v.id) },
       { panelOpen: this.panelOpen, view: this.ui.view, bigFleet: vis.length > 6 }
     )
     if (per == null) return null
     // Basic mode asks Orca, not the host: no faster than every 30 s.
-    return h.transport === 'basic' ? Math.max(per, 30) : per
+    return h.transport === 'basic' && v.caps.transport !== 'monitor-agent' ? Math.max(per, 30) : per
   }
 
   // ---------------------------------------------------------------------------------------
@@ -773,7 +716,7 @@ export class Engine {
 
   /** True when at least one UI surface (panel or status bar) actively consumes telemetry. */
   isUiActive(): boolean {
-    return this.panelOpen || (this.prefs.statusBar.enabled && this.statusBarSupported)
+    return this.hudSubscribers > 0 || this.panelOpen || (this.prefs.statusBar.enabled && this.statusBarSupported)
   }
 
   /** Whether any UI consumer or alert policy requires temperature probes right now. */
@@ -841,13 +784,14 @@ export class Engine {
     if (now - this.discoverAt > 5 * 60_000) {
       void this.discover()
         .then(() => {
-          if (!this.stopped) this.afterChange()
+          if (!this.stopped) { this.afterChange(); this.wake() }
         })
         .catch((e) => this.deps.log(`discover failed: ${String(e)}`))
     }
     const c = this.cadence()
     let next = Number.POSITIVE_INFINITY
     let localSampled = false
+    const background = !this.panelOpen && this.statusBarSupported ? this.slots() : []
     for (const h of this.hosts.values()) {
       const v = h.view
       const base = this.periodFor(h, c)
@@ -862,6 +806,9 @@ export class Engine {
         v.retryInSec = null
         continue
       }
+      const slot = background.indexOf(v)
+      if (slot > 0 && h.nextAt === 0) h.nextAt = now + slot * 1000
+      if (this.panelOpen && v.lastSeen == null && !h.failures && !h.inflight && !this.queue.includes(v.id)) h.nextAt = now
       if (now < this.resumeUntil) {
         if (h.nextAt < this.resumeUntil) h.nextAt = this.resumeUntil
       } else if (h.nextAt - now > per * 1000) {
@@ -1063,7 +1010,7 @@ export class Engine {
         blockDgpuOnBattery: true,
         diskMaxAgeSec: c.disk,
         panelOpen: this.panelOpen,
-        wantNetwork: this.prefs.metrics.network || wantAllSensors,
+        wantNetwork: this.prefs.metrics.network || this.local.os === 'win32' || wantAllSensors,
         wantTemps: this.wantsTemps(),
         wantAllSensors
       })
@@ -1119,13 +1066,27 @@ export class Engine {
     const v = h.view
     const now = this.deps.now()
     if (h.transport === 'basic' && h.env) {
-      const r = await this.deps.basic(h.env)
+      const env = this.envById.get(h.env)
+      const reading = env && this.deps.monitor ? await this.deps.monitor(env, this.pairedAbort.signal) : null
+      if (this.stopped || h.transport !== 'basic') return
+      if (reading) {
+        if (v.caps.transport !== 'monitor-agent') h.ring.clearCpu()
+        v.metrics = reading.metrics
+        v.caps = reading.caps
+        v.info = reading.info
+        v.status = 'full'
+        h.nics = v.metrics.net ? [v.metrics.net] : []
+        this.succeeded(h, now)
+        return
+      }
+      const r = await this.deps.basic(h.env, this.pairedAbort.signal)
       if (this.stopped || h.transport !== 'basic') return
       if (r.ok) {
+        if (v.caps.transport === 'monitor-agent') h.ring.clearCpu()
+        h.nics = []
         v.metrics = r.reading.metrics
         if (r.ms != null && Number.isFinite(r.ms)) v.metrics.rttMs = Math.max(0, Math.round(r.ms))
-        v.info = v.info ?? { osLabel: '', cpuModel: '', cores: r.reading.cores }
-        v.info.cores = r.reading.cores
+        v.info = { osLabel: '', cpuModel: '', cores: r.reading.cores }
         v.status = 'basic'
         v.caps = { ...defaultCaps('paired'), transport: 'orca-basic' }
         this.succeeded(h, now)
@@ -1187,9 +1148,9 @@ export class Engine {
         const name = this.aliasOf(v)
         const body =
           v.status === 'auth'
-            ? L(`${name} SSH 鉴权失败，已停止重试。`, `${name}: SSH authentication failed; retries stopped.`)
+            ? L(`${name} 鉴权失败，已停止重试。`, `${name}: authentication failed; retries stopped.`)
             : L(`${name} 已离线。`, `${name} went offline.`)
-        void this.deps.notify('Vitals', body).catch(() => undefined)
+        void this.deps.notify('Monitor', body).catch(() => undefined)
       }
     }
     this.dirty.add(v.id)
@@ -1213,7 +1174,7 @@ export class Engine {
     if (sevs.disk === 'crit') reasons.push(L('磁盘空间不足', 'Disk critically full'))
     if (sevs.temp === 'crit') reasons.push(L('温度过高', 'Critical temperature'))
     const detail = reasons.length ? reasons.join(' · ') : L('资源达到临界告警', 'Critical resource alert')
-    void this.deps.notify('Vitals', `${this.aliasOf(v)}: ${detail}`).catch(() => undefined)
+    void this.deps.notify('Monitor', `${this.aliasOf(v)}: ${detail}`).catch(() => undefined)
   }
 
   private recordSample(h: HostState): void {
@@ -1230,10 +1191,11 @@ export class Engine {
       }
       const p: HistPoint = {
         t: m.at,
-        cpu: m.cpu != null ? Math.round(m.cpu * 10) / 10 : null,
+        cpu: v.status === 'basic' ? m.orcaCpu ?? null : m.cpu == null ? null : Math.round(m.cpu * 10) / 10,
         mem: memPct(v) != null ? Math.round(memPct(v)! * 10) / 10 : null,
         gpu: m.gpu && !m.gpu.paused && m.gpu.util != null ? m.gpu.util : null,
-        net: m.net ? Math.round(m.net.rxBps) : null
+        net: m.net ? Math.round(m.net.rxBps) : null,
+        tx: m.net ? Math.round(m.net.txBps) : null
       }
       h.ring.push(p)
       this.maybeNotifyCritical(h)
@@ -1259,7 +1221,7 @@ export class Engine {
         gotSlot = await this.acquireRemoteSlot()
         if (!gotSlot) return
       }
-      if (d.kind === 'procs') out.procs = h.transport === 'local' ? await this.local!.procs() : await h.remote!.procs()
+      if (d.kind === 'procs') out.procs = h.transport === 'local' ? await this.local!.procs() : await h.remote?.procs() ?? []
       else if (d.kind === 'sensors') {
         out.sensors = (h.view.metrics?.temps ?? []).map((t) => ({ label: t.label, src: t.src, c: t.c, peak: h.peaks.get(`${t.src}|${t.label}`) ?? t.c }))
         out.nics = h.nics
@@ -1299,7 +1261,7 @@ export class Engine {
         : why === 'timeout'
           ? L(`已满 ${REALTIME_AUTO_REVERT_MIN} 分钟`, `${REALTIME_AUTO_REVERT_MIN} min elapsed`)
           : L('面板已关闭 2 分钟', 'panel closed for 2 min')
-    void this.deps.notify('Vitals', L(`实时 5s 已自动回落到标准 15s：${reason}。`, `Live 5s reverted to Standard 15s: ${reason}.`)).catch(() => undefined)
+    void this.deps.notify('Monitor', L(`实时 5s 已自动回落到标准 15s：${reason}。`, `Live 5s reverted to Standard 15s: ${reason}.`)).catch(() => undefined)
     this.afterChange(true)
   }
 
@@ -1343,7 +1305,7 @@ export class Engine {
     return this.prefs
   }
 
-  /** Replaces the whole preference object (host order, overrides, custom hosts). */
+  /** Replaces the whole preference object (host order and overrides). */
   async replacePrefs(value: unknown): Promise<Prefs> {
     this.applyPrefs(normalizePrefs(value))
     await this.persistPrefs()
@@ -1582,7 +1544,6 @@ export class Engine {
     this.dirty.clear()
     this.removed.clear()
     this.prefsDirty = false
-    this.sshCandidatesDirty = false
     return {
       version: this.deps.version,
       repository: REPOSITORY,
@@ -1601,7 +1562,6 @@ export class Engine {
       statusBarSupported: this.statusBarSupported,
       panelOpen: this.panelOpen,
       stageId: this.ui.stageId,
-      sshCandidates: this.sshCandidates
     }
   }
 
@@ -1636,12 +1596,10 @@ export class Engine {
       notice: this.notice,
       locale: this.locale,
       ...(this.prefsDirty ? { prefs: this.prefs } : {}),
-      ...(this.sshCandidatesDirty ? { sshCandidates: this.sshCandidates } : {})
     }
     this.dirty.clear()
     this.removed.clear()
     this.prefsDirty = false
-    this.sshCandidatesDirty = false
     return d
   }
 
@@ -1667,7 +1625,7 @@ export class Engine {
       {
         prefs: this.prefs,
         locale: this.locale,
-        hosts: this.visible(),
+        hosts: this.views().filter((h) => !isHidden(this.prefs, h.id)),
         focusId: this.focusId,
         cadence: this.cadence(),
         power: this.power(),
@@ -1693,74 +1651,66 @@ export class Engine {
         this.sbAgain = false
         const items = this.statusItems()
         const byId = new Map(items.map((i) => [i.id, i]))
+        const slots = this.slots()
+        const tracked = this.trackedId
         for (const id of STATUS_ITEM_IDS) {
           const it = byId.get(id)
           const payload = it ? { id, visible: true, text: it.text, icon: it.icon, tone: it.tone, tooltip: it.tooltip } : { id, visible: false }
           const key = JSON.stringify(payload)
-          if (this.sbCache.get(id) === key) continue
-          const ok = await this.deps.statusBarUpdate(payload)
+          const hostId = slots[STATUS_ITEM_IDS.indexOf(id)]?.id ?? tracked
+          if (this.sbCache.get(id) === key) {
+            this.sbRetries.delete(id)
+            if (it && hostId) this.displayed.set(id, hostId)
+            continue
+          }
+          const retry = this.sbRetries.get(id)
+          if (retry && retry.at > this.deps.now()) continue
+          const ok = await this.deps.statusBarUpdate(payload).catch(() => 'retry' as const)
+          if (this.stopped) return
+          if (ok === 'retry') {
+            const count = (retry?.count ?? 0) + 1
+            this.sbRetries.set(id, { count, at: this.deps.now() + Math.min(60_000, 1000 * 2 ** (count - 1)) })
+            continue
+          }
           if (!ok) {
             this.statusBarSupported = false
             this.deps.log('status bar not available in this client; status bar updates skipped')
             if (!this.panelOpen) this.wake()
             return
           }
+          this.sbRetries.delete(id)
+          if (it && hostId) this.displayed.set(id, hostId)
+          else this.displayed.delete(id)
           this.sbCache.set(id, key)
         }
       } while (this.sbAgain)
     } finally {
       this.sbBusy = false
+      this.clearTrackedTimer(this.sbRetryTimer)
+      if (this.statusBarSupported && this.sbRetries.size) {
+        const at = Math.min(...Array.from(this.sbRetries.values(), (r) => r.at))
+        this.sbRetryTimer = this.setTrackedTimer(() => void this.updateStatusBar(), Math.max(0, at - this.deps.now()))
+      }
     }
   }
 
-  /** The status bar item was pressed: always toggles the Device Monitor sidebar panel. */
+  /** Select the host that the client actually displayed, even during a failed refresh. */
+  focusSlot(index: number): string | null {
+    const id = this.displayed.get(STATUS_ITEM_IDS[index])
+    if (!id || !this.hosts.has(id) || isHidden(this.prefs, id)) return null
+    this.setUi({ stageId: id, view: 'detail', diag: null })
+    if (this.panelOpen) this.deps.post('devmon.focus', { id })
+    return id
+  }
+
+  /** Legacy single-host toggle. */
   async statusBarClick(): Promise<'toggle'> {
     if (!this.panelOpen && this.trackedId) this.ui.stageId = this.trackedId !== this.focusId ? this.trackedId : null
     return 'toggle'
   }
 
-  /** Tests a host's SSH destination now and reports what was found. */
-  async testHost(id: string): Promise<{ ok: boolean; text: string }> {
-    const h = this.hosts.get(id)
-    const L = tr(this.locale)
-    if (!h) return { ok: false, text: L('未知设备', 'Unknown device') }
-    this.bindTransport(h)
-    if (!h.remote) return { ok: false, text: L('请先填写 SSH 别名或 user@host', 'Enter an SSH alias or user@host first') }
-    const gotSlot = await this.acquireRemoteSlot()
-    if (!gotSlot) return { ok: false, text: L('已取消', 'Cancelled') }
-    let out: SampleOutcome
-    try {
-      h.remote.resetDeltas()
-      out = await h.remote.sample(this.deps.now())
-    } finally {
-      this.releaseRemoteSlot()
-    }
-    if (!out.ok) {
-      this.failed(h, out.error, out.message)
-      return { ok: false, text: out.message }
-    }
-    h.view.metrics = out.result.metrics
-    this.applyRemoteTiming(h.view.metrics, out.ms, out.result, h.remote.transport.measureRtt !== false)
-    h.view.info = out.result.info
-    const activeTransport = h.remote.transport.transportKind ?? h.view.caps.transport
-    h.view.caps = { ...defaultCaps(h.view.kind), ...out.result.caps, hostKind: h.view.kind, transport: activeTransport }
-    h.view.status = 'full'
-    this.succeeded(h, this.deps.now())
-    const c = h.view.caps
-    const bits = [
-      out.result.info.osLabel,
-      c.thermalSource !== 'none' ? L('温度可读', 'thermal') : L('无温度', 'no thermal'),
-      c.gpuSource !== 'none' ? 'GPU' : L('无 GPU', 'no GPU')
-    ].filter(Boolean)
-    return { ok: true, text: `✓ ${L('已连通', 'Connected')} · ${bits.join(' · ')}` }
-  }
-
   /** For tests and the smoke run: child processes still alive. */
   liveChildren(): number {
     return liveChildren()
-  }
-
-  private tr(zh: string, en: string): string {
-    return tr(this.locale)(zh, en)
   }
 }

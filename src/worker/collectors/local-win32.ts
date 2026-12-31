@@ -20,8 +20,9 @@ const BATTERY_CMD =
 const PROCS_CMD = 'Get-Process | Select-Object Id,ProcessName,CPU,WorkingSet64,Path | ConvertTo-Json -Compress'
 const NIC_CMD =
   "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | Get-NetAdapterStatistics | Select-Object Name,ReceivedBytes,SentBytes | ConvertTo-Json -Compress"
+// FUSE/cloud mounts can report DriveType.Fixed, with remote quotas up to petabytes.
 const FIXED_DRIVES_CMD =
-  "[System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | Select-Object -ExpandProperty Name | ConvertTo-Json -Compress"
+  "[System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady -and $_.DriveFormat -notmatch 'FUSE|WinFsp' } | Select-Object -ExpandProperty Name | ConvertTo-Json -Compress"
 const STATFS_DRIVE_TIMEOUT_MS = 1500
 const FIXED_DRIVES_CACHE_MS = 5 * 60_000
 
@@ -69,10 +70,24 @@ export function parseWinNics(json: string): NetCounter[] {
   try {
     const v: unknown = JSON.parse(json.trim() || 'null')
     const list = (Array.isArray(v) ? v : v ? [v] : []) as { Name?: string; ReceivedBytes?: number; SentBytes?: number }[]
-    return list.filter((n) => n.Name).map((n) => ({ iface: String(n.Name), rx: Number(n.ReceivedBytes ?? 0), tx: Number(n.SentBytes ?? 0) }))
+    return list.flatMap((n) => {
+      if (!n?.Name || n.ReceivedBytes == null || n.SentBytes == null) return []
+      const rx = Number(n.ReceivedBytes), tx = Number(n.SentBytes)
+      return [rx, tx].every((v) => Number.isSafeInteger(v) && v >= 0) ? [{ iface: String(n.Name), rx, tx }] : []
+    })
   } catch {
     return []
   }
+}
+
+export function windowsNetwork(prev: { at: number; list: NetCounter[] } | null, list: NetCounter[], at: number) {
+  const nics = prev ? netRates(prev.list, list, (at - prev.at) / 1000) : []
+  const net = nics.length ? {
+    iface: nics.map((n) => n.iface).join(' + '),
+    rxBps: nics.reduce((sum, n) => sum + n.rxBps, 0),
+    txBps: nics.reduce((sum, n) => sum + n.txBps, 0)
+  } : null
+  return { nics, net }
 }
 
 export class WindowsLocal implements LocalCollector {
@@ -172,15 +187,13 @@ export class WindowsLocal implements LocalCollector {
     const b = pw.battery
     const source: PowerSource = !b || pw.ac ? 'ac' : b.lowPower || b.pct <= 20 ? 'low' : 'battery'
     const disks = await this.readDisks(now, o.diskMaxAgeSec)
-    let nics: LocalSample['nics'] = []
+    let network: ReturnType<typeof windowsNetwork> = { nics: [], net: null }
     if (o.panelOpen && o.wantNetwork) {
-      const out = await this.ps.query(NIC_CMD)
-      if (out != null) {
-        const list = parseWinNics(out)
-        if (this.prevNet) nics = netRates(this.prevNet.list, list, (now - this.prevNet.at) / 1000)
-        this.prevNet = { at: now, list }
-      }
-    }
+      const list = parseWinNics(await this.ps.query(NIC_CMD, 6000) ?? '')
+      const at = performance.now()
+      network = windowsNetwork(this.prevNet, list, at)
+      this.prevNet = list.length ? { at, list } : null
+    } else this.prevNet = null
     if (this.hasNvidia == null) this.hasNvidia = await has('nvidia-smi')
     const hybrid = this.hasNvidia && !!b
     const dgpuAllowedNow = o.dgpuAllowed && !(hybrid && o.blockDgpuOnBattery !== false && source !== 'ac')
@@ -197,7 +210,7 @@ export class WindowsLocal implements LocalCollector {
       virtualFiltered: 0,
       gpu,
       battery: pw.battery,
-      net: nics[0] ? { rxBps: nics[0].rxBps, txBps: nics[0].txBps, iface: nics[0].iface } : null,
+      net: network.net,
       io: null,
       rttMs: null,
       uptimeSec: uptime()
@@ -216,7 +229,7 @@ export class WindowsLocal implements LocalCollector {
         hasHybridDgpu: hybrid
       },
       power: { source, pct: b?.pct ?? null },
-      nics
+      nics: network.nics
     }
   }
 

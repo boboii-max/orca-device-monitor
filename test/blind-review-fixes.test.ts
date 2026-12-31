@@ -29,10 +29,10 @@ import type { ExecResult } from '../src/worker/exec.ts'
 test('[P0-1] persistent Linux awk ENVIRON handles multiline + backslashes in strict POSIX/BSD awk and no-awk fallback emits temps', () => {
   const dir = mkdtempSync(join(tmpdir(), 'vitals-p01-'))
   try {
-    const f1 = join(dir, 'temp1_input')
-    const f2 = join(dir, 'temp2_input')
-    const f3 = join(dir, 'nvme_input')
-    const z1 = join(dir, 'tz0_temp')
+    const f1 = join(dir, 'temp1_input').replaceAll('\\', '/')
+    const f2 = join(dir, 'temp2_input').replaceAll('\\', '/')
+    const f3 = join(dir, 'nvme_input').replaceAll('\\', '/')
+    const z1 = join(dir, 'tz0_temp').replaceAll('\\', '/')
     writeFileSync(f1, '48500\n')
     writeFileSync(f2, '52000\n')
     writeFileSync(f3, '36000\n')
@@ -53,7 +53,7 @@ _dm_tz="acpitz|${z1}
 gpu_zone|${z1}"
 _dm_linux_tick 0 0 1 0 1 0 0
 `
-    const rAwk = spawnSync('/bin/sh', ['-s'], { input: scriptAwk, encoding: 'utf8', timeout: 5000 })
+    const rAwk = spawnSync('sh', ['-s'], { input: scriptAwk, encoding: 'utf8', timeout: 5000 })
     assert.equal(rAwk.status, 0, `strict awk failed: ${rAwk.stderr}`)
     assert.ok(rAwk.stdout.includes('@@hwmon\n'), 'awk branch emits @@hwmon')
     assert.ok(rAwk.stdout.includes('hwmon0|coretemp|Core\\0|48500'), 'preserves literal backslash in label')
@@ -71,7 +71,7 @@ _dm_hw_disk="hwmon1|nvme|Composite|${f3}|nvme0n1"
 _dm_tz="acpitz|${z1}"
 _dm_linux_tick 0 0 1 0 1 0 0
 `
-    const rNoAwk = spawnSync('/bin/sh', ['-s'], { input: scriptNoAwk, encoding: 'utf8', timeout: 5000 })
+    const rNoAwk = spawnSync('sh', ['-s'], { input: scriptNoAwk, encoding: 'utf8', timeout: 5000 })
     assert.equal(rNoAwk.status, 0, `no-awk fallback failed: ${rNoAwk.stderr}`)
     assert.ok(rNoAwk.stdout.includes('@@hwmon\n'), 'no-awk branch emits @@hwmon')
     assert.ok(rNoAwk.stdout.includes('hwmon0|coretemp|Package id 0|48500'), 'no-awk reads fast hwmon')
@@ -86,9 +86,9 @@ test('[P1-1] SshTransport never permanently downgrades on exit 255 or after pers
   let mode: 'offline255' | 'online' | 'err1' = 'offline255'
   const pool = new SshSessionPool({
     spawnArgs: () => {
-      if (mode === 'offline255') return { cmd: '/bin/sh', args: ['-c', 'echo "ssh: connect to host x: Operation timed out" >&2; exit 255'] }
-      if (mode === 'err1') return { cmd: '/bin/sh', args: ['-c', 'echo "transient shell error" >&2; exit 1'] }
-      return { cmd: '/bin/sh', args: ['-s'] }
+      if (mode === 'offline255') return { cmd: 'sh', args: ['-c', 'echo "ssh: connect to host x: Operation timed out" >&2; exit 255'] }
+      if (mode === 'err1') return { cmd: 'sh', args: ['-c', 'echo "transient shell error" >&2; exit 1'] }
+      return { cmd: 'sh', args: ['-s'] }
     }
   })
 
@@ -285,8 +285,8 @@ test('[P1-4] Prefs import & normalization reject prototype pollution keys, non-s
   assert.equal(Object.hasOwn(res.prefs.hosts.overrides, 'prototype'), false)
   assert.equal(res.prefs.hosts.overrides['toString']?.alias, 'safe-host-id')
   assert.equal(res.prefs.hosts.overrides['ssh:good']?.alias, 'GoodBox')
-  assert.equal(res.prefs.hosts.customSshHosts[0].id, 'custom:longid', 'overlong id regenerated safely')
-  assert.equal(res.prefs.hosts.customSshHosts[1].id, 'custom:ctrlid', 'control-char id regenerated safely')
+  assert.ok(!('customSshHosts' in res.prefs.hosts))
+  assert.doesNotMatch(JSON.stringify(res.prefs), /sshHost|evil\.example/)
 
   // Non-string inputs never throw TypeError
   assert.deepEqual(importPrefsJson(null as unknown as string, []), { ok: false, error: 'invalid_json' })

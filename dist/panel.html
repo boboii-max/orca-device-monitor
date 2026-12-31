@@ -4,9 +4,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vitals</title>
+<title>Monitor</title>
 <style>
-/* Vitals panel styles — refined elevated-card cockpit with full light, dark and custom theme
+/* Monitor panel styles — refined elevated-card cockpit with full light, dark and custom theme
    adaptation. Every surface is derived from Orca's allowlisted --orca-* tokens via color-mix(). */
 
 /* No display rule may override the hidden attribute. */
@@ -105,7 +105,7 @@ html.light {
 }
 .dm button { font: inherit; color: inherit; }
 .dm :focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; border-radius: var(--dm-r-sm); }
-.num { font-family: var(--orca-font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.num { font-family: var(--orca-font-sans); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .i { display: inline-block; flex: none; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .sev-ok   { color: var(--dm-fg); }
 .sev-warn { color: var(--dm-warn); }
@@ -336,7 +336,7 @@ html.light {
   min-width: 0; white-space: nowrap; overflow: hidden;
 }
 .dm-live-v {
-  flex: none; font-family: var(--orca-font-mono); font-variant-numeric: tabular-nums;
+  flex: none; font-family: var(--orca-font-sans); font-variant-numeric: tabular-nums;
   font-size: 15.5px; font-weight: 600; line-height: 20px; letter-spacing: -0.025em;
 }
 .dm-live-v small { font-size: 10.5px; font-weight: 500; color: var(--dm-dim); margin-left: 1px; letter-spacing: 0; }
@@ -474,18 +474,6 @@ html.light {
 .dm-cap-meta b.sev-warn, .dm-cap-meta span.sev-warn { color: var(--dm-warn); }
 .dm-cap-meta b.sev-crit, .dm-cap-meta span.sev-crit { color: var(--dm-crit); }
 
-/* Inline SSH bind strip for paired basic-mode hosts */
-.dm-basic-bar {
-  margin-top: 4px; padding: 8px 10px;
-  border: 1px solid var(--dm-tile-bd);
-  border-radius: 9px; background: var(--dm-tile-bg);
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 11px;
-}
-.dm-basic-bar .bb-txt { flex: 1 1 160px; min-width: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--dm-dim); }
-.dm-basic-bar .bb-act { flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
-.dm-basic-bar .bind-sel { max-width: 140px; height: 24px; }
-.dm-basic-bar .bind-in { width: 150px; height: 24px; font-size: 11px; padding: 0 7px; }
-.dm-basic-bar .err-line { flex-basis: 100%; }
 
 /* Footer */
 .dm-foot { flex: none; height: 27px; border-top: 1px solid var(--dm-hair-soft); background: var(--dm-canvas); font-size: 10.5px; color: var(--dm-dim); }
@@ -730,20 +718,61 @@ html.light {
 .hrow .hn small { display: block; font-size: 10px; color: var(--dm-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hrow .ha { display: flex; gap: 2px; }
 .hrow .ha .dm-ib { width: 24px; height: 24px; }
-.hrow .hx { grid-column: 2 / span 2; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 5px; margin-top: 6px; }
-.hrow .hx .field-in { height: 24px; font-size: 10.5px; padding: 0 7px; }
-.hrow .hpick { grid-column: 2 / span 2; margin-top: 5px; }
-.hrow .hsel { width: 100%; max-width: none; height: 24px; }
+.hrow .ha .field-in { width: 104px; height: 25px; font-size: 11px; }
 .hrow.hidden .hn b { color: var(--dm-dim); text-decoration: line-through; text-decoration-color: var(--dm-tick-soft); }
-.hrow .res { grid-column: 2 / span 2; font-size: 10.5px; margin-top: 4px; }
-.cand-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.addh { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 5px; }
 .dm-cfg-acts { display: flex; gap: 6px; flex: none; }
 .dm-cfg-msg { grid-column: 1 / -1; margin-top: 4px; font-size: 10.5px; color: var(--dm-ok); }
 .dm-cfg-msg.err { color: var(--dm-crit); }
 
 @media (prefers-reduced-motion: reduce) {
   .dm *, .dm *::before, .dm *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+
+/* Monitor: one horizontal identity line and aligned, compact trend tiles. */
+.dm-top-in { gap: 7px; }
+.dm-top .dm-ib.round { border-radius: 9px; width: 29px; height: 29px; }
+.dm-cards { gap: 8px; }
+.dm-card { gap: 7px; padding: 10px 12px; border-radius: 12px; }
+.dm-card-hd, .dm-card-id { flex-direction: row; align-items: center; gap: 9px; }
+.dm-card-title { flex: 0 1 auto; }
+.dm-card-title h3 { font-size: 13.5px; }
+.dm-card-sub { flex: 1; min-width: 0; padding-left: 0; }
+.dm-card-title .sdot.basic, .dm-detail-hd .sdot.basic, .hrow .sdot.basic { background: var(--dm-ok); box-shadow: none; }
+.dm-pill[data-transport="paired"] { color: var(--dm-info); background: color-mix(in srgb, var(--dm-info) 10%, transparent); }
+.dm-pill[data-transport="local"] { color: var(--dm-ok); background: color-mix(in srgb, var(--dm-ok) 10%, transparent); }
+.dm-card .dm-dyn-grid, .dm-card .dm-static-list { margin: 0; }
+.dm-tile { padding: 6px 8px 4px; border-radius: 8px; }
+.dm-tile .dm-spark { height: 20px; margin-top: 1px; }
+.dm-tile .dm-live-v { font-size: 18px; font-weight: 600; }
+.dm-traffic:not(:first-child) { border-top: 1px solid var(--dm-hair-soft); margin-top: 12px; padding-top: 12px; }
+.dm-section-title, .dm-section-title b, .dm-scope { display: flex; align-items: center; gap: 6px; }
+.dm-section-title { justify-content: space-between; flex-wrap: wrap; color: var(--dm-dim); font-size: 11.5px; margin-bottom: 10px; }
+.dm-section-title b { font-size: 12.5px; font-weight: 600; color: var(--dm-fg); }
+.dm-section-title strong { color: var(--dm-info); }
+.dm-flow-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; }
+.dm-flow { min-width: 0; }
+.dm-flow .dm-dcard-val .dm-live-v { font-size: 18px; }
+.dm-flow .dm-live-v small { margin-left: 4px; }
+.dm-flow[data-k="net"] .dm-live-v { color: var(--dm-ok); }
+.dm-flow[data-k="tx"] .dm-live-v { color: var(--dm-info); }
+.dm-scope { font-size: 12px; color: var(--dm-dim); line-height: 1.7; gap: 10px; }
+.dm-scope .i { color: var(--dm-info); flex: none; }
+.dw-body { gap: 16px; padding: 12px 14px 24px; }
+.dw-sec-h { color: var(--dm-info); font-size: 12px; }
+.dw-sec .fd { padding-top: 9px; padding-bottom: 9px; }
+.dw-group .mini-btn { height: 27px; border-radius: 7px; }
+@media (max-width: 430px) {
+  .dm-card-sub, .dm-detail-dyn[data-cols="3"] .dm-dcard-aux { display: none; }
+  .dm-detail-dyn[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dm-flow-grid { gap: 10px; }
+}
+.dm-preview-grid { display: grid; gap: 5px; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.dm-preview-grid .pv { font-size: 10.5px; }
+@media (max-width: 350px) {
+  .dm-detail-dyn[data-cols="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dm-detail-dyn[data-cols="3"] .dm-dcard:last-child { grid-column: 1/-1; }
+  .dm-detail-hd .l2 { white-space: normal; }
+  .dm-tile .dm-tile-aux { display: none; }
 }
 </style>
 </head>
@@ -893,10 +922,10 @@ exports.procIcon = procIcon;
 const { clamp } = __req("src/shared/format.ts");
 const { activeAgents, hostOverrideOf, OVERVIEW_SEARCH_ABOVE } = __req("src/shared/health.ts");
 const { normLocale } = __req("src/shared/i18n.ts");
-const { customHostId, exportPrefsJson, importPrefsJson, setPath, validSshHost } = __req("src/shared/prefs.ts");
+const { exportPrefsJson, importPrefsJson, setPath } = __req("src/shared/prefs.ts");
 
 const { BUILD_VERSION, REPO_URL } = __req("src/panel/constants.ts");
-const { agentsInner, configMsgInner, detailDynCount, detailDynInner, detailHeadInner, detailStaticInner, detailView, diagInner, diagLive, dockSec, drawerInner, fleetLine, footInner, hostListInner, loadingInner, noticeInner, overviewCard, overviewGroups, overviewListInner, overviewView, sbPreview, sparkPlotInner, sparkValInner, sshCandidatesSection, topbar } = __req("src/panel/render.ts");
+const { agentsInner, configMsgInner, detailDynCount, detailDynInner, detailHeadInner, detailStaticInner, detailView, diagInner, diagLive, dockSec, drawerInner, fleetLine, footInner, hostListInner, loadingInner, noticeInner, overviewCard, overviewGroups, overviewListInner, overviewView, sbPreview, sparkPlotInner, sparkValInner, topbar } = __req("src/panel/render.ts");
 const { activeDiag, applyDelta, applySnapshot, bigFleet, currentView, detailHost, hostById, L, mergeHostHistory, rail, S, setLocale, visible } = __req("src/panel/state.ts");
 
 const orca = (globalThis                                ).orca
@@ -1021,8 +1050,6 @@ function focusKey(el                )                {
   if (d.pref) return `[data-pref="${CSS.escape(d.pref)}"]`
   if (d.prefSet) return `[data-pref-set="${CSS.escape(d.prefSet)}"][data-v="${CSS.escape(d.v ?? '')}"]`
   if (d.hostAlias) return `[data-host-alias="${CSS.escape(d.hostAlias)}"]`
-  if (d.hostSsh) return `[data-host-ssh="${CSS.escape(d.hostSsh)}"]`
-  if (d.hostSshPick) return `[data-host-ssh-pick="${CSS.escape(d.hostSshPick)}"]`
   if (d.act) return `[data-act="${d.act}"]` + (d.id ? `[data-id="${CSS.escape(d.id)}"]` : '') + (d.k ? `[data-k="${d.k}"]` : '') + (d.v ? `[data-v="${CSS.escape(d.v)}"]` : '')
   return null
 }
@@ -1177,7 +1204,6 @@ function renderLive()       {
     }
     if (S.ui.drawerOpen) {
       setHTML('dm-sbprev', sbPreview())
-      setHTML('dm-ssh-cands', sshCandidatesSection())
       setHTML('dm-cfg-msg', configMsgInner())
       // Never clobber the device list while the user is actively typing or choosing inside it.
       if (!document.activeElement?.closest('#dm-hl')) {
@@ -1215,6 +1241,8 @@ function shape()         {
     view,
     view === 'overview' ? visBucket : null,
     view === 'detail' ? [h?.id ?? null, h?.status ?? null, !!h?.metrics, h ? activeDiag(h) : null] : null,
+    S.hosts.find((host) => host.kind === 'local')?.caps.os,
+    S.prefs.statusBar,
     S.prefs.power.profile,
     S.prefs.alerts,
     S.prefs.view,
@@ -1268,12 +1296,12 @@ async function savePrefs()                {
 
 const toggle = (arr          , id        ) => (arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id])
 
-function updateHostOverride(id        , mutate                                                    )       {
+function updateHostOverride(id        , mutate                                  )       {
   const h = hostById(id)
   const base = h ? hostOverrideOf(S.prefs, h) : S.prefs.hosts.overrides[id]
-  const ov                                       = { ...base }
+  const ov                     = { ...base }
   mutate(ov)
-  if (ov.alias || ov.sshHost) S.prefs.hosts.overrides[id] = ov
+  if (ov.alias) S.prefs.hosts.overrides[id] = ov
   else delete S.prefs.hosts.overrides[id]
   if (h && id.startsWith('runtime:') && h.name) {
     const target = `runtime:${h.name}`.toLowerCase()
@@ -1331,16 +1359,21 @@ function closeDrawer()       {
   $('.dm-top [data-act="drawer"]')?.focus({ preventScroll: true })
 }
 
-async function testHost(id        )                {
-  S.ui.testResult[id] = { ok: false, t: '', busy: true }
+function showDevice(id        )       {
+  if (!id || !hostById(id)) return
+  clearActiveSpark()
+  clearToast()
+  S.ui.drawerOpen = false
+  S.ui.selected = id
+  S.ui.view = 'detail'
+  S.ui.sparkHover = null
+  S.ui.diag = null
+  S.ui.coresMore = false
+  S.ui.procMore = false
+  S.diag = null
   render(true)
-  try {
-    const r = await request                               ('devmon.hostTest', { id }, 30_000)
-    S.ui.testResult[id] = { ok: r.ok, t: r.text }
-  } catch (e) {
-    S.ui.testResult[id] = { ok: false, t: String((e         )?.message ?? e) }
-  }
-  render(true)
+  $('#dm-scroll')?.scrollTo(0, 0)
+  void fetchHostHistory(id)
 }
 
 async function act(name        , el             )                {
@@ -1350,19 +1383,7 @@ async function act(name        , el             )                {
   const h = detailHost()
   switch (name) {
     case 'open-detail':
-      if (!id || !hostById(id)) break
-      clearActiveSpark()
-      clearToast()
-      S.ui.selected = id
-      S.ui.view = 'detail'
-      S.ui.sparkHover = null
-      S.ui.diag = null
-      S.ui.coresMore = false
-      S.ui.procMore = false
-      S.diag = null
-      render(true)
-      $('#dm-scroll')?.scrollTo(0, 0)
-      void fetchHostHistory(id)
+      showDevice(id)
       break
     case 'back-overview':
       clearActiveSpark()
@@ -1376,6 +1397,13 @@ async function act(name        , el             )                {
       break
     case 'exit-live':
       await setPref('power.profile', 'smart')
+      break
+    case 'hud':
+      try {
+        await request('devmon.toggleHud')
+      } catch (error) {
+        toast(String((error         ).message ?? error), true)
+      }
       break
     case 'refresh':
       fire('devmon.refresh', { ids: currentView() === 'overview' ? visible().map((x) => x.id) : h ? [h.id] : ['local'] })
@@ -1415,33 +1443,6 @@ async function act(name        , el             )                {
     case 'dgpu-once':
       fire('devmon.dgpuOnce')
       break
-    case 'bind-go': {
-      const bar = el.closest('.dm-basic-bar')
-      const sel = bar ? $                   ('[data-bind-pick]', bar) : null
-      const inp = bar ? $                  ('[data-bind-input]', bar) : null
-      const val = (sel ? sel.value : inp ? inp.value : S.ui.bindDraft[id] ?? '').trim()
-      if (!validSshHost(val)) {
-        S.ui.testResult[id] = { ok: false, t: L('请填写 ~/.ssh/config 别名或 user@host', 'Enter a ~/.ssh/config alias or user@host') }
-        renderPanel()
-        break
-      }
-      S.ui.probing = true
-      updateHostOverride(id, (ov) => {
-        ov.sshHost = val
-      })
-      await savePrefs()
-      await testHost(id)
-      S.ui.probing = false
-      render(true)
-      break
-    }
-    case 'to-basic': {
-      updateHostOverride(id, (ov) => {
-        delete ov.sshHost
-      })
-      await savePrefs()
-      break
-    }
     case 'pin-host':
       S.prefs.hosts.pinnedIds = toggle(S.prefs.hosts.pinnedIds, id)
       await savePrefs()
@@ -1498,57 +1499,6 @@ async function act(name        , el             )                {
       }
       await savePrefs()
       break
-    case 'host-del':
-      S.prefs.hosts.customSshHosts = S.prefs.hosts.customSshHosts.filter((c) => c.id !== id)
-      S.prefs.hosts.order = S.prefs.hosts.order.filter((x) => x !== id)
-      S.prefs.hosts.pinnedIds = S.prefs.hosts.pinnedIds.filter((x) => x !== id)
-      S.prefs.hosts.hiddenIds = S.prefs.hosts.hiddenIds.filter((x) => x !== id)
-      delete S.prefs.hosts.overrides[id]
-      delete S.ui.testResult[id]
-      if (S.prefs.statusBar.pinnedHostId === id) {
-        S.prefs.statusBar.pinnedHostId = 'local'
-        if (S.prefs.statusBar.trackMode === 'pin-device') S.prefs.statusBar.trackMode = 'follow-agent'
-      }
-      if (S.ui.selected === id) {
-        clearActiveSpark()
-        clearToast()
-        S.ui.selected = null
-        S.ui.view = 'overview'
-      }
-      S.hosts = S.hosts.filter((x) => x.id !== id)
-      S.history.delete(id)
-      await savePrefs()
-      break
-    case 'host-test':
-      await testHost(id)
-      break
-    case 'ssh-add-cand': {
-      const aliasName = v.trim().slice(0, 24)
-      if (!aliasName || !validSshHost(aliasName)) break
-      const nid = customHostId(aliasName)
-      if (S.prefs.hosts.customSshHosts.some((c) => c.id === nid)) break
-      S.prefs.hosts.customSshHosts = [...S.prefs.hosts.customSshHosts, { id: nid, alias: aliasName, sshHost: aliasName }]
-      await savePrefs()
-      break
-    }
-    case 'host-add': {
-      const ai = $                  ('#dm-add-a')
-      const si = $                  ('#dm-add-s')
-      const a = (ai?.value ?? '').trim().slice(0, 24)
-      const s = (si?.value ?? '').trim()
-      const bad = !a ? ai : !validSshHost(s) ? si : null
-      if (bad) {
-        bad.classList.add('bad')
-        bad.style.borderColor = 'var(--dm-crit)'
-        bad.focus()
-        break
-      }
-      const nid = customHostId(a)
-      if (S.prefs.hosts.customSshHosts.some((c) => c.id === nid)) break
-      S.prefs.hosts.customSshHosts = [...S.prefs.hosts.customSshHosts, { id: nid, alias: a, sshHost: s }]
-      await savePrefs()
-      break
-    }
     case 'cfg-export': {
       const json = exportPrefsJson(S.prefs, S.hosts)
       try {
@@ -1556,12 +1506,12 @@ async function act(name        , el             )                {
         const url = URL.createObjectURL(blob)
         const a = document.createElement('a')
         a.href = url
-        a.download = 'vitals-config.json'
+        a.download = 'monitor-config.json'
         document.body.appendChild(a)
         a.click()
         a.remove()
         setTimeout(() => URL.revokeObjectURL(url), 1000)
-        S.ui.configMsg = { ok: true, t: L('已导出 vitals-config.json', 'Exported vitals-config.json') }
+        S.ui.configMsg = { ok: true, t: L('已导出 monitor-config.json', 'Exported monitor-config.json') }
       } catch {
         S.ui.configMsg = { ok: false, t: L('导出失败', 'Export failed') }
       }
@@ -1667,7 +1617,6 @@ document.addEventListener('click', (e) => {
   }
   const a = t.closest             ('[data-act]')
   if (!a || a.tagName === 'INPUT' || a.tagName === 'SELECT' || (a                     ).disabled) return
-  // Ignore card-level open-detail if the click originated inside an inline control strip (e.g. SSH bind).
   if (a.dataset.act === 'open-detail' && t.closest('[data-stop-card="1"]')) return
   void act(a.dataset.act , a)
 })
@@ -1720,10 +1669,6 @@ document.addEventListener('change', (e) => {
     void setPref(d.pref, raw)
     return
   }
-  if (d.bindPick != null) {
-    S.ui.bindDraft[d.bindPick] = t.value
-    return
-  }
   if (d.hostAlias != null) {
     const id = d.hostAlias
     const nextAlias = t.value.trim().slice(0, 24)
@@ -1734,44 +1679,10 @@ document.addEventListener('change', (e) => {
     void savePrefs()
     return
   }
-  if (d.hostSshPick != null) {
-    const id = d.hostSshPick
-    const val = t.value.trim()
-    delete S.ui.testResult[id]
-    if (!val || !validSshHost(val)) return
-    updateHostOverride(id, (ov) => {
-      ov.sshHost = val
-    })
-    void savePrefs().then(() => testHost(id))
-    return
-  }
-  if (d.hostSsh != null) {
-    const id = d.hostSsh
-    const val = t.value.trim()
-    delete S.ui.testResult[id]
-    const custom = S.prefs.hosts.customSshHosts.find((c) => c.id === id)
-    if (val && !validSshHost(val)) {
-      S.ui.testResult[id] = { ok: false, t: L('SSH 目标格式不正确', 'Not a valid SSH destination') }
-      setHTML('dm-hl', hostListInner())
-      return
-    }
-    if (custom && val) custom.sshHost = val
-    else {
-      updateHostOverride(id, (ov) => {
-        if (val) ov.sshHost = val
-        else delete ov.sshHost
-      })
-    }
-    void savePrefs()
-  }
 })
 
 document.addEventListener('input', (e) => {
   const t = e.target
-  if (t.dataset.bindInput != null) {
-    S.ui.bindDraft[t.dataset.bindInput] = t.value
-    return
-  }
   if (t.id === 'dm-ovq') {
     S.ui.ovQuery = t.value
     patchOverview(true)
@@ -1839,12 +1750,16 @@ async function boot()                {
     if (!wasConfirmed || changed) fire('devmon.locale', { locale: S.locale })
     render(true)
   })
+  orca.plugin.on('devmon.focus', (payload) => {
+    const id = (payload                   )?.id
+    if (id) showDevice(id)
+  })
   orca.plugin.on('devmon.delta', (payload) => {
     const d = payload
     if (d.reset) return void hello()
     const prevFocus = S.focusId
     applyDelta(d)
-    if (d.prefs || d.removed.length || Array.isArray(d.sshCandidates)) {
+    if (d.prefs || d.removed.length) {
       pendingOverviewIds = null
     } else {
       const set = pendingOverviewIds ?? new Set        ()
@@ -1895,7 +1810,7 @@ void boot()
 // HTML for every part of the panel. Pure functions of the panel state that return strings; the
 // caller diffs them into the DOM. Every dynamic value goes through `esc`.
 
-const { capStr, clamp, clockStr, diskUsageStr, f1, GIB, hhmmStr, memUsageStr, memUsedShortStr, pct, rateStr, tempStr } = __req("src/shared/format.ts");
+const { capStr, clamp, clockStr, diskUsageStr, f1, GIB, hhmmStr, memUsageStr, memUsedShortStr, pairedCpuPct, pct, rateStr, tempStr } = __req("src/shared/format.ts");
 const { activeAgents, attention, batterySev, batteryTemp, cpuTemp, diskPct, diskTemp, effectiveDiskPct, gpuTemp, hostMatches, hostOverrideOf, isDown, isHidden, memPct, OVERVIEW_SEARCH_ABOVE, sevOf, sortedByUserOrder, tempSevOf, tightestDisk } = __req("src/shared/health.ts");
 const { agentWord, agoStr, durStr, kindLabel, profWord, statusWord, tempSrcWord, upShort } = __req("src/shared/i18n.ts");
 const { CHART_WINDOW_MS, getPath } = __req("src/shared/prefs.ts");
@@ -1933,6 +1848,7 @@ function metricStrokeColor(metric             , sev     )         {
   if (metric === 'mem') return 'var(--dm-info)'
   if (metric === 'gpu') return 'var(--dm-heat)'
   if (metric === 'net') return 'var(--dm-ok)'
+  if (metric === 'tx') return 'var(--dm-info)'
   return 'var(--dm-cpu-line)'
 }
 
@@ -1956,10 +1872,11 @@ function metricValueOf(p           , metric             )                {
 function liveMetricValue(h          , metric             )                {
   const m = h.metrics
   if (!m) return null
-  if (metric === 'cpu') return m.cpu
+  if (metric === 'cpu') return h.status === 'basic' ? m.orcaCpu ?? null : m.cpu
   if (metric === 'mem') return memPct(h)
   if (metric === 'gpu') return m.gpu && !m.gpu.paused ? m.gpu.util : null
-  if (metric === 'net') return m.net ? m.net.rxBps : null
+  if (metric === 'net') return m.net?.rxBps ?? null
+  if (metric === 'tx') return m.net?.txBps ?? null
   return null
 }
 
@@ -1982,11 +1899,13 @@ function computeSparkData(h          , metric             , tall         )      
   // Cold-start X-axis scaling: spread early points cleanly across the width instead of bunching at the right edge.
   const spanMs =
     inWin.length >= 2
-      ? Math.min(winMs, Math.max(60_000, inWin[inWin.length - 1].t - inWin[0].t))
+      ? Math.min(winMs, Math.max(1_000, now - inWin[0].t))
       : winMs
   const t0 = now - spanMs
   const pts = inWin.filter((p) => p.t >= t0 - 15_000)
-  const maxVal = metric === 'net' ? Math.max(...pts.map((p) => p.v), 1024) : 100
+  const peak = Math.max(0, ...pts.map((p) => p.v))
+  const maxVal = metric === 'net' || metric === 'tx' ? Math.max(peak, 1024)
+    : metric === 'cpu' && h.status === 'basic' ? Math.max(0.1, peak * 1.1) : 100
   const sev = liveMetricSev(h, metric)
   const color = metricStrokeColor(metric, sev)
 
@@ -2037,18 +1956,19 @@ function gpuTempPill(h          )         {
 /** Renders the readout inside a dynamic metric tile (live by default; historical `HH:MM · val` on hover). */
 function sparkValInner(h          , metric             , tall = false)         {
   const data = computeSparkData(h, metric, tall)
+  const formatPct = metric === 'cpu' && h.status === 'basic' ? pairedCpuPct : pct
   if (data.hovered) {
-    const valStr = metric === 'net' ? netStr(data.hovered.v) : `${Math.round(data.hovered.v)}%`
+    const valStr = metric === 'net' || metric === 'tx' ? netStr(data.hovered.v) : formatPct(data.hovered.v)
     return `<span class="dm-hov-t num">${hhmmStr(data.hovered.t)}</span><span class="dm-hov-sep">·</span><span class="dm-hov-v num">${esc(valStr)}</span>`
   }
   const lv = liveMetricValue(h, metric)
-  if (metric === 'net') {
+  if (metric === 'net' || metric === 'tx') {
     if (lv == null) return `<span class="dim">—</span>`
     const [n, u = ''] = netStr(lv).split(' ')
-    return `<span class="dm-live-v num">↓ ${esc(n)}<small>${esc(u)}</small></span>`
+    return `<span class="dm-live-v num">${metric === 'net' ? '↓' : '↑'} ${esc(n)}<small>${esc(u)}</small></span>`
   }
   const sev = liveMetricSev(h, metric)
-  return `<span class="dm-live-v num sev-${sev}">${lv == null ? '—' : Math.round(lv)}${lv == null ? '' : '<small>%</small>'}</span>`
+  return `<span class="dm-live-v num sev-${sev}">${lv == null ? '—' : esc(formatPct(lv).slice(0, -1))}${lv == null ? '' : '<small>%</small>'}</span>`
 }
 
 /** Renders the SVG curve + soft vertical gradient area fill + baseline (zero overlapping window label). */
@@ -2105,10 +2025,11 @@ function topbar()         {
   const left =
     view === 'detail'
       ? `<div class="dm-brand"><button class="dm-back-btn" type="button" data-act="back-overview">${ic('back', 14)}<span>${L('返回', 'Back')}</span></button></div>`
-      : `<div class="dm-brand"><span class="dm-brand-badge" aria-hidden="true">${ic('mark', 16)}</span><span class="t"><b class="ellip">Vitals</b>${visible().length >= 2 ? `<small class="ellip" id="dm-fleet">${fleetLine()}</small>` : ''}</span></div>`
+      : `<div class="dm-brand"><span class="dm-brand-badge" aria-hidden="true">${ic('mark', 16)}</span><span class="t"><b class="ellip">Monitor</b>${visible().length >= 2 ? `<small class="ellip" id="dm-fleet">${fleetLine()}</small>` : ''}</span></div>`
   return `<header class="dm-top ${view === 'detail' ? 'is-detail' : ''}"><div class="dm-top-in">
     ${left}
     ${liveBadge}
+    ${S.hosts.some((h) => h.kind === 'local' && h.caps.os === 'win32') ? `<button class="dm-ib round" type="button" data-act="hud" title="${L('切换悬浮监视器', 'Toggle Floating HUD')}" aria-label="${L('切换悬浮监视器', 'Toggle Floating HUD')}">${ic('window', 14)}</button>` : ''}
     <button class="dm-ib round" type="button" data-act="refresh" title="${L('立即刷新', 'Refresh now')}" aria-label="${L('立即刷新', 'Refresh now')}">${ic('refresh', 14)}</button>
     <button class="dm-ib round" type="button" data-act="drawer" title="${L('设置', 'Settings')}" aria-label="${L('设置', 'Settings')}" aria-expanded="${S.ui.drawerOpen}">${ic('sliders', 14)}</button>
   </div></header>`
@@ -2148,43 +2069,24 @@ function noticeInner()         {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Shared host badges, specs & inline SSH bind
-
-const isSshTransport = (h          )          =>
-  h.caps.transport === 'ssh-persistent' || h.caps.transport === 'ssh-controlmaster' || h.caps.transport === 'ssh-direct'
-
+// Host identity and current sampling cadence
 function hostBadge(h          , skipDown = false)         {
   if (h.status === 'offline') return skipDown ? '' : `<span class="tag crit">${L('离线', 'Offline')}</span>`
   if (h.status === 'auth') return skipDown ? '' : `<span class="tag crit">${L('鉴权失败', 'Auth failed')}</span>`
-  if (h.status === 'basic') return `<span class="tag warn">${L('基础模式', 'Basic')}</span>`
+  if (h.status === 'basic') return `<span class="tag">${L('已配对', 'Paired')}</span>`
   const q = h.metrics?.mem?.quota
   if (q === 'cgroup') return `<span class="tag">${L(`容器 ${Math.round(memTotalG(h))}G`, `Container ${Math.round(memTotalG(h))}G`)}</span>`
   if (q === 'wsl') return `<span class="tag">WSL2 ${Math.round(memTotalG(h))}G</span>`
   return ''
 }
 
-function sshTimingTitle(h          )         {
-  const rtt = h.metrics?.rttMs
-  if (rtt == null) return ''
-  const r = Math.round(rtt)
-  const sample = h.metrics?.sampleMs
-  if (sample == null) return L(`SSH 采样 ${r} ms`, `SSH sample ${r} ms`)
-  const s = Math.round(sample)
-  return L(`SSH 往返 ${r} ms · 采样 ${s} ms`, `SSH RTT ${r} ms · Sample ${s} ms`)
-}
-
 function overviewRightPill(h          )         {
   if (h.status === 'offline') return `<span class="dm-pill crit">${L('离线', 'Offline')}</span>`
   if (h.status === 'auth') return `<span class="dm-pill crit">${L('鉴权失败', 'Auth failed')}</span>`
   if (h.status === 'probing') return `<span class="dm-pill">${L('探测中', 'Probing')}</span>`
-  const rtt = h.metrics?.rttMs
-  if (isSshTransport(h)) {
-    const tip = sshTimingTitle(h)
-    return `<span class="dm-pill" data-transport="ssh"${tip ? ` title="${esc(tip)}"` : ''}>${rtt != null ? `SSH · ${Math.round(rtt)} ms` : 'SSH'}</span>`
-  }
-  if (h.caps.transport === 'orca-basic' || h.status === 'basic') {
-    const lbl = L('基础', 'Basic')
-    return `<span class="dm-pill" data-transport="basic">${rtt != null ? `${lbl} · ${Math.round(rtt)} ms` : lbl}</span>`
+  if (h.kind === 'paired' || h.kind === 'local') {
+    const label = h.kind === 'local' ? L('本机', 'Local') : L('已配对', 'Paired')
+    return `<span class="dm-pill" data-transport="${h.kind}">${label}</span>`
   }
   if (h.caps.transport === 'wsl-exec') {
     return `<span class="dm-pill" data-transport="wsl">WSL</span>`
@@ -2205,21 +2107,14 @@ function overviewSpecLine(h          )         {
 }
 
 function detailSpecLine(h          )         {
-  const live = h.status === 'full' || h.status === 'basic'
   const spec           = []
   const info = h.info
   if (info?.osLabel) spec.push(esc(info.osLabel))
   if (info?.chipLabel) spec.push(esc(info.chipLabel))
   if (info?.cores) spec.push(esc(L(`${info.cores} 核`, `${info.cores} cores`)))
   if (memTotalG(h)) spec.push(`${Math.round(memTotalG(h))}G`)
-  if (isSshTransport(h)) {
-    const tip = live ? sshTimingTitle(h) : ''
-    const lbl = live && h.metrics?.rttMs != null ? `SSH ${Math.round(h.metrics.rttMs)} ms` : 'SSH'
-    spec.push(tip ? `<span title="${esc(tip)}">${lbl}</span>` : lbl)
-  } else if (h.caps.transport === 'orca-basic' || h.status === 'basic') {
-    const lbl = L('基础', 'Basic')
-    spec.push(live && h.metrics?.rttMs != null ? `${lbl} ${Math.round(h.metrics.rttMs)} ms` : lbl)
-  } else if (h.caps.transport === 'wsl-exec') {
+  if (h.period) spec.push(L(`每 ${h.period} 秒刷新`, `Every ${h.period}s`))
+  if (h.caps.transport === 'wsl-exec') {
     spec.push('WSL')
   } else if (h.kind === 'local' && h.metrics?.uptimeSec) {
     spec.push(esc(upShort(L, h.metrics.uptimeSec)))
@@ -2233,31 +2128,6 @@ function targetWorkspaceId(h          )                {
   if (ag?.workspaceId) return ag.workspaceId
   const running = h.workspaces.find((w) => w.state && w.state !== 'inactive' && w.state !== 'archived' && w.state !== 'closed')
   return running?.id ?? null
-}
-
-function defaultBindCandidate(h          )         {
-  const draft = S.ui.bindDraft[h.id]
-  if (draft != null) return draft
-  const ov = hostOverrideOf(S.prefs, h)?.sshHost
-  if (ov) return ov
-  const lower = h.name.toLowerCase()
-  const matched = S.sshCandidates.find((c) => c.toLowerCase() === lower)
-  return matched ?? S.sshCandidates[0] ?? ''
-}
-
-function basicBindStrip(h          )         {
-  if (h.status !== 'basic') return ''
-  const cands = S.sshCandidates
-  const val = defaultBindCandidate(h)
-  const err = S.ui.testResult[h.id] && !S.ui.testResult[h.id].ok && !S.ui.testResult[h.id].busy ? S.ui.testResult[h.id].t : ''
-  const picker = cands.length
-    ? `<select class="sel bind-sel" data-bind-pick="${esc(h.id)}" aria-label="${L('选择 SSH 别名', 'Choose SSH alias')}">${cands.map((c) => `<option value="${esc(c)}" ${c === val ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`
-    : `<input class="field-in bind-in" data-bind-input="${esc(h.id)}" value="${esc(val)}" placeholder="${L('SSH 别名或 user@host', 'SSH alias or user@host')}" aria-label="SSH">`
-  return `<div class="dm-basic-bar" data-stop-card="1">
-    <span class="bb-txt">${statusDot(h)}<span>${L('在线 · 基础模式，绑定 SSH 解锁完整指标', 'Online · Basic mode, bind SSH for full metrics')}</span></span>
-    <span class="bb-act">${picker}<button class="mini-btn pri" type="button" data-act="bind-go" data-id="${esc(h.id)}" ${S.ui.probing ? 'disabled' : ''}>${S.ui.probing ? L('绑定中…', 'Binding…') : L('绑定 SSH', 'Bind SSH')}</button></span>
-    ${err ? `<div class="err-line">${esc(err)}</div>` : ''}
-  </div>`
 }
 
 function batteryMetaText(b                                             )         {
@@ -2291,7 +2161,7 @@ function overviewCard(h          )         {
   if (down || h.status === 'probing' || !m) {
     const msg =
       h.status === 'auth'
-        ? L('SSH 鉴权失败，已停止重试', 'SSH authentication failed; retries stopped')
+        ? L('鉴权失败，已停止重试', 'Authentication failed. Retries paused.')
         : h.status === 'offline'
           ? `${L('离线', 'Offline')}${h.lastSeen ? ` · ${L('上次在线', 'last seen')} ${agoStr(L, Date.now() - h.lastSeen)}` : ''}`
           : L('正在探测设备与传感器…', 'Probing device and sensors…')
@@ -2301,6 +2171,11 @@ function overviewCard(h          )         {
         : ''
     body = `<div class="dm-card-state ${down ? 'crit' : ''}"><span class="ellip">${esc(msg)}</span>${actBtn}</div>`
   } else if (h.status === 'basic') {
+    const cpuTile = `<div class="dm-tile" data-k="cpu">
+      <div class="dm-tile-top"><span class="dm-tile-lb">${ic('cpu', 12)}${L('Orca 进程 CPU', 'Orca CPU')}</span></div>
+      <div class="dm-tile-val" data-spark-val="${esc(h.id)}:cpu">${sparkValInner(h, 'cpu', false)}</div>
+      ${sparkWrap(h, 'cpu', false)}
+    </div>`
     const memTile = m.mem
       ? `<div class="dm-tile" data-k="mem">
           <div class="dm-tile-top">
@@ -2311,8 +2186,7 @@ function overviewCard(h          )         {
           ${sparkWrap(h, 'mem', false)}
         </div>`
       : ''
-    const loadInfo = m.load ? `<div class="dm-basic-meta num">${L('负载', 'Load')} <b>${m.load[0].toFixed(2)}</b></div>` : ''
-    body = `<div class="dm-dyn-grid" data-cols="1">${memTile}</div>${loadInfo}${basicBindStrip(h)}`
+    body = `<div class="dm-dyn-grid" data-cols="2">${cpuTile}${memTile}</div>`
   } else {
     // Category 1: Dynamic fluctuating metrics (CPU / Memory / optional GPU) — forced single row
     const dt = diskTemp(h)
@@ -2381,7 +2255,7 @@ function overviewCard(h          )         {
           : ''
       const freeStr = capStr(d.availBytes, true)
       statics.push(`<div class="dm-cap-row" data-k="disk">
-        <span class="dm-cap-lb">${ic('disk', 12)}<span>${L('磁盘', 'Disk')}</span></span>
+        <span class="dm-cap-lb">${ic('disk', 12)}<span>${L('磁盘', 'Disk')}${/^[a-z]:$/i.test(d.mount) ? ' ' + esc(d.mount) : ''}</span></span>
         ${capBar(dp, dSev)}
         <span class="dm-cap-val num"><b class="sev-${dSev}">${Math.round(dp)}%</b> · <span class="dm-free-full">${L(`剩 ${freeStr}`, `${freeStr} free`)}</span><span class="dm-free-short">${freeStr}</span>${dTempHtml}</span>
       </div>`)
@@ -2459,7 +2333,7 @@ function overviewListInner()         {
           s += `<div class="c span ${isDown(h) ? 'sev-crit' : ''}" role="cell" style="grid-column:span ${spanN}">${esc(downTxt)}</div>`
         } else if (h.status === 'basic') {
           const mp = memPct(h)
-          s += compactCell('—', 'ok', true)
+          s += compactCell('—', 'ok', true, L('整机 CPU 不可用', 'System CPU unavailable') + ' · Orca CPU ' + pairedCpuPct(m.orcaCpu ?? null))
           s += compactCell(pct(mp), sevOf(S.prefs, 'memory', mp))
           if (showDisk) s += compactCell('—', 'ok', true)
           s += compactCell('—', 'ok', true)
@@ -2518,7 +2392,7 @@ function detailHeadInner(h          )         {
   const pinOn = S.prefs.hosts.pinnedIds.includes(h.id)
   const fx = focus ? `<span class="fx" title="${L('当前聚焦设备', 'Active focused device')}" aria-label="${L('当前聚焦', 'Focused')}">${ic('focus', 13)}</span>` : ''
   const wsId = targetWorkspaceId(h)
-  const lockBtn = S.statusBarSupported
+  const lockBtn = S.statusBarSupported && !S.prefs.statusBar.multi
     ? `<button class="dm-ib sq" type="button" data-act="lock-sb" data-id="${esc(h.id)}" aria-pressed="${lockOn}" title="${lockOn ? L('取消锁定底部状态栏', 'Unlock status bar tracking') : L('锁定到底部状态栏跟踪此设备', 'Lock status bar to this device')}" aria-label="${lockOn ? L('取消锁定状态栏', 'Unlock status bar') : L('锁定到底部状态栏', 'Lock to status bar')}">${ic('pin', 14)}</button>`
     : ''
   const secondBtn = wsId
@@ -2530,8 +2404,7 @@ function detailHeadInner(h          )         {
       </div>
       <div class="dm-detail-acts">${lockBtn}${secondBtn}</div>
     </div>
-    <div class="l2 ellip">${detailSpecLine(h)}</div>
-    ${basicBindStrip(h)}`
+    <div class="l2 ellip">${detailSpecLine(h)}</div>`
 }
 
 function detailDynInner(h          )         {
@@ -2541,20 +2414,21 @@ function detailDynInner(h          )         {
   const cores = h.info?.cores ?? 0
 
   if (h.status === 'basic') {
+    const rows = (v.worktreeCpu ?? []).map((row) => ({ ...row, name: h.workspaces.find((w) => w.id === row.id)?.name }))
+      .filter((row) => row.name && row.cpu > 0).sort((a, b) => b.cpu - a.cpu).slice(0, 3)
+    cards.push(`<div class="dm-dcard" data-k="cpu">
+      <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('cpu', 13)}Orca CPU</span></div>
+      <div class="dm-dcard-val" data-spark-val="${esc(h.id)}:cpu">${sparkValInner(h, 'cpu', true)}</div>
+      ${sparkWrap(h, 'cpu', true)}
+      <div class="dm-dcard-sub">${L('Orca 及托管终端的 CPU 占用估算', 'Estimated usage by Orca and managed terminals')}</div>
+      ${rows.map((r) => `<div class="dm-dcard-sub ellip">${esc(r.name)} · ${esc(pairedCpuPct(r.cpu))}</div>`).join('')}
+    </div>`)
     if (v.mem) {
       cards.push(`<div class="dm-dcard" data-k="mem">
         <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('mem', 13)}${L('内存', 'Memory')}</span><span class="dm-dcard-aux num">${memUsageStr(v.mem.usedBytes, v.mem.totalBytes)}</span></div>
         <div class="dm-dcard-val" data-spark-val="${esc(h.id)}:mem">${sparkValInner(h, 'mem', true)}</div>
         ${sparkWrap(h, 'mem', true)}
-        <div class="dm-dcard-sub">${L('基础模式仅采集内存与负载', 'Basic mode reports memory and load only')}</div>
-      </div>`)
-    }
-    if (v.load) {
-      const lv = v.load[0]
-      cards.push(`<div class="dm-dcard" data-k="load">
-        <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('activity', 13)}${L('系统负载', 'Load average')}</span><span class="dm-dcard-aux num">${L(`${cores} 核`, `${cores} cores`)}</span></div>
-        <div class="dm-dcard-val"><span class="dm-live-v num ${S.prefs.alerts.enabled && cores && lv > cores ? 'sev-warn' : ''}">${lv.toFixed(2)}</span></div>
-        <div class="dm-dcard-sub num">1m ${v.load[0].toFixed(2)} · 5m ${v.load[1].toFixed(2)} · 15m ${v.load[2].toFixed(2)}</div>
+        <div class="dm-dcard-sub">${L('整机内存', 'System memory')}</div>
       </div>`)
     }
     return cards.join('')
@@ -2578,7 +2452,7 @@ function detailDynInner(h          )         {
     const tail = mem.quota === 'wsl' ? L('WSL2 配额', 'WSL2 limit') : mem.quota === 'cgroup' ? L('容器配额', 'container limit') : swap != null ? `Swap <b class="num ${S.prefs.alerts.enabled && swap > 10 ? 'sev-warn' : ''}">${swap}%</b>` : ''
     const sub = `<b class="num">${f1(mem.usedBytes / GIB)} / ${Math.round(mem.totalBytes / GIB)}G</b>${tail ? ` · ${tail}` : ''}`
     cards.push(`<div class="dm-dcard" data-k="mem">
-      <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('mem', 13)}${L('内存', 'Memory')}</span><span class="dm-dcard-aux num">${memUsageStr(mem.usedBytes, mem.totalBytes)}</span></div>
+      <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('mem', 13)}${L('内存', 'Memory')}</span></div>
       <div class="dm-dcard-val" data-spark-val="${esc(h.id)}:mem">${sparkValInner(h, 'mem', true)}</div>
       ${sparkWrap(h, 'mem', true)}
       <div class="dm-dcard-sub">${sub}</div>
@@ -2637,28 +2511,27 @@ function detailDynInner(h          )         {
     }
   }
 
-  // 4. Optional Network throughput (only when enabled in Settings)
-  if (S.prefs.metrics.network && v.net) {
-    cards.push(`<div class="dm-dcard" data-k="net">
-      <div class="dm-dcard-hd"><span class="dm-dcard-lb">${ic('net', 13)}${L('网络', 'Network')}</span><span class="dm-dcard-aux num">${esc(v.net.iface)}</span></div>
-      <div class="dm-dcard-val" data-spark-val="${esc(h.id)}:net">${sparkValInner(h, 'net', true)}</div>
-      ${sparkWrap(h, 'net', true)}
-      <div class="dm-dcard-sub">↑ <b class="num">${netStr(v.net.txBps)}</b> · ${esc(v.net.iface)}</div>
-    </div>`)
-  }
-
   return cards.join('')
 }
 
 function detailStaticInner(h          )         {
   const v = h.metrics
-  if (!v || h.status !== 'full') return ''
+  if (!v) return ''
+  if (h.status === 'basic') {
+    return `<div class="dm-scope">${ic('link', 15)}<span>${L('配对可读取整机内存。整机 CPU、磁盘容量与网络速率不可用。', 'Pairing reports system memory. System CPU is unavailable. Disk capacity and network rates are unavailable.')}</span></div>`
+  }
+  if (h.status !== 'full') return ''
   const rows           = []
   const dt = diskTemp(h)
   const bt = batteryTemp(h)
 
   // All real physical disk partitions (when panel disk toggle is enabled)
   if (S.prefs.metrics.disk && v.disks.length) {
+    const total = v.disks.reduce((sum, d) => sum + d.sizeBytes, 0)
+    const used = v.disks.reduce((sum, d) => sum + d.usedBytes, 0)
+    const usage = total ? Math.round(100 * used / total) : 0
+    rows.push(`<div class="dm-section-title"><b>${ic('disk', 14)}${L('硬盘使用量', 'Disk usage')}</b>
+      <span class="num">${L('已用', 'Used')} ${capStr(used)} / ${capStr(total)} · <strong>${usage}%</strong></span></div>`)
     v.disks.forEach((d, idx) => {
       const dp = diskPct(d)
       const dSev = sevOf(S.prefs, 'disk', effectiveDiskPct(d))
@@ -2699,6 +2572,14 @@ function detailStaticInner(h          )         {
     </div>`)
   }
 
+  if (v.net && (h.caps.os === 'win32' || S.prefs.metrics.network)) {
+    const plots = (['net', 'tx']         ).map((key) => `<div class="dm-flow" data-k="${key}">
+      <div class="dm-dcard-lb">${key === 'net' ? L('下行', 'Download') : L('上行', 'Upload')}</div>
+      <div class="dm-dcard-val" data-spark-val="${esc(h.id)}:${key}">${sparkValInner(h, key, true)}</div>
+      ${sparkWrap(h, key, true)}</div>`).join('')
+    rows.push(`<div class="dm-traffic"><div class="dm-section-title"><b>${ic('net', 14)}${L('网络速率', 'Network')}</b>
+      <span class="ellip">${esc(v.net.iface)}</span></div><div class="dm-flow-grid">${plots}</div></div>`)
+  }
   return rows.join('')
 }
 
@@ -2817,12 +2698,12 @@ function diagInner(h          )         {
     if (!diag) return waiting()
     if (diag.error) return `<div class="empty-line sev-crit">${esc(diag.error)}</div>`
     const q = S.ui.procQuery.trim().toLowerCase()
-    let ps = (diag.procs ?? []).filter((p) => !q || p.name.toLowerCase().includes(q) || p.cmd.toLowerCase().includes(q))
+    let ps = (diag.procs ?? []).filter((p) => !q || p.name.toLowerCase().includes(q))
     ps = ps.slice().sort((a, b) => (S.ui.procSort === 'cpu' ? b.cpu - a.cpu : (Number.isFinite(b.rssMiB) ? b.rssMiB : -1) - (Number.isFinite(a.rssMiB) ? a.rssMiB : -1)))
     const total = ps.length
     ps = ps.slice(0, S.ui.procMore ? 15 : 8)
     let s = `<div class="ptab"><div class="h">${L('进程', 'Process')}</div><div class="h r">CPU</div><div class="h r">RSS</div>`
-    s += ps.map((p) => `<div class="pcell" title="${esc(p.cmd)}">${procIcon(p.name)}<span>${esc(p.name)}</span></div><div class="r num">${f1(p.cpu)}%</div><div class="r num">${memStr(p.rssMiB)}</div>`).join('')
+    s += ps.map((p) => `<div class="pcell" title="${esc(p.name)}">${procIcon(p.name)}<span>${esc(p.name)}</span></div><div class="r num">${f1(p.cpu)}%</div><div class="r num">${memStr(p.rssMiB)}</div>`).join('')
     s += '</div>'
     if (!ps.length) s += `<div class="empty-line">${L('没有匹配的进程', 'No matching process')}</div>`
     if (total > 8)
@@ -2869,8 +2750,7 @@ function stateBlock(h          )         {
     return `<div class="dm-state crit" role="alert"><h3>${statusDot(h)}${L('离线', 'Offline')}${esc(seen)}</h3><p>${L(`连续采集失败，按 10s → 30s → 60s → 180s → 300s 退避重试${retry}。`, `Sampling failed repeatedly; retrying with 10s → 30s → 60s → 180s → 300s backoff${retry}.`)}</p>${code}<div class="acts"><button class="mini-btn pri" type="button" data-act="retry" data-id="${esc(h.id)}">${L('重试连接', 'Retry now')}</button><button class="mini-btn" type="button" data-act="drawer">${L('检查配置', 'Check config')}</button></div></div>`
   }
   if (h.status === 'auth') {
-    const toBasic = h.kind === 'paired' ? `<button class="mini-btn" type="button" data-act="to-basic" data-id="${esc(h.id)}">${L('暂用基础模式', 'Use basic mode')}</button>` : ''
-    return `<div class="dm-state crit" role="alert"><h3>${statusDot(h)}${L('SSH 鉴权失败', 'SSH authentication failed')}</h3><p>${L('密钥被拒绝，已停止自动重试。修复 ~/.ssh/config 或密钥后重新测试。', 'Key rejected; automatic retries stopped. Fix ~/.ssh/config or the key, then test again.')}</p>${code}<div class="acts"><button class="mini-btn pri" type="button" data-act="drawer">${L('检查 SSH 配置', 'Check SSH config')}</button><button class="mini-btn" type="button" data-act="retry" data-id="${esc(h.id)}">${L('重新测试', 'Test again')}</button>${toBasic}</div></div>`
+    return `<div class="dm-state crit" role="alert"><h3>${statusDot(h)}${L('鉴权失败', 'Authentication failed')}</h3>${code}<button class="mini-btn" type="button" data-act="retry" data-id="${esc(h.id)}">${L('重试', 'Retry')}</button></div>`
   }
   if (h.status === 'probing')
     return `<div class="dm-state"><h3>${statusDot(h)}${L('正在识别设备', 'Identifying device')}</h3><p>${L('正在检测系统环境与可用传感器，完成后自动展示指标。', 'Checking system environment and available sensors; metrics appear automatically.')}</p></div>`
@@ -2880,8 +2760,7 @@ function stateBlock(h          )         {
 function detailDynCount(h          )         {
   const v = h.metrics
   if (!v) return 0
-  if (h.status === 'basic') return (v.mem ? 1 : 0) + (v.load ? 1 : 0)
-  return 1 + (v.mem ? 1 : 0) + (v.gpu ? 1 : 0) + (S.prefs.metrics.network && v.net ? 1 : 0)
+  return 1 + (v.mem ? 1 : 0) + (h.status === 'full' && v.gpu ? 1 : 0)
 }
 
 function detailView()         {
@@ -2893,7 +2772,7 @@ function detailView()         {
   if (live) {
     s += `<section class="dm-detail-dyn" id="dm-ddyn" data-cols="${detailDynCount(h)}" aria-label="${L('实时指标', 'Live metrics')}">${detailDynInner(h)}</section>`
     const staticHtml = detailStaticInner(h)
-    s += `<section class="dm-detail-static" id="dm-dstatic" ${staticHtml ? '' : 'hidden'} aria-label="${L('磁盘与电池', 'Disk and battery')}">${staticHtml}</section>`
+    s += `<section class="dm-detail-static" id="dm-dstatic" ${staticHtml ? '' : 'hidden'} aria-label="${L('设备资源', 'Device resources')}">${staticHtml}</section>`
   }
   if (h.status !== 'probing') s += `<div id="dm-agents">${agentsInner(h)}</div>`
   if (live) s += `<div id="dm-dock">${dockSec(h)}</div>`
@@ -2915,8 +2794,9 @@ const fdSel = (path        , label        , desc        , opts                  
 function sbPreview()         {
   if (!S.statusBarSupported) return ''
   const target = hostById(S.trackedId) ?? detailHost() ?? visible()[0] ?? null
-  const items = statusItems({ prefs: S.prefs, locale: S.locale, hosts: visible(), focusId: S.focusId, cadence: S.cadence, power: S.power, now: Date.now() }, target)
+  const items = statusItems({ prefs: S.prefs, locale: S.locale, hosts: S.hosts.filter((h) => !isHidden(S.prefs, h.id)), focusId: S.focusId, cadence: S.cadence, power: S.power, now: Date.now() }, target)
   if (!items.length) return `<div class="pv dim">${L('状态栏已关闭', 'Status bar off')}</div>`
+  if (items.length > 1) return `<div class="dm-preview-grid">${items.map((item) => `<div class="pv">${esc(item.text)}</div>`).join('')}</div>`
   const it = items[0]
   return `<div class="pv">${esc(it.text)}</div><div class="pc"><span>${esc(it.tooltip.split(' | ')[0])}</span><span class="num">${it.text.length}/64</span></div>`
 }
@@ -2925,77 +2805,20 @@ function hostsSorted()             {
   return sortedByUserOrder(S.prefs, S.hosts)
 }
 
-const transportLabel = (h          ) => {
-  const t = h.caps.transport
-  if (h.metrics?.mem?.quota === 'cgroup') return L('容器配额', 'container limit')
-  return t === 'native-local'
-    ? ''
-    : t === 'orca-basic'
-      ? L('基础模式', 'Basic')
-      : t === 'ssh-persistent'
-        ? L('SSH 常驻', 'SSH persistent')
-        : t === 'ssh-direct'
-          ? L('SSH 直连', 'SSH direct')
-          : t === 'wsl-exec'
-            ? 'WSL'
-            : L('SSH 复用', 'SSH shared')
-}
-
-function unboundSshCandidates()           {
-  const used = new Set        ()
-  for (const h of S.hosts) {
-    if (h.sshHost) used.add(h.sshHost)
-    if (h.id.startsWith('ssh:')) used.add(h.id.slice(4))
-  }
-  for (const ov of Object.values(S.prefs.hosts.overrides)) {
-    if (ov.sshHost) used.add(ov.sshHost)
-  }
-  for (const c of S.prefs.hosts.customSshHosts) {
-    used.add(c.sshHost)
-    used.add(c.alias)
-  }
-  return S.sshCandidates.filter((a) => !used.has(a))
-}
-
 function hostListInner()         {
   const list = hostsSorted()
   const shown = list.filter((h) => matches(h, S.ui.hostQuery))
   if (!shown.length) return `<div class="empty-line">${L('没有匹配的设备', 'No matching device')}</div>`
-  const cands = S.sshCandidates
   return shown
     .map((h) => {
       const hid = isHidden(S.prefs, h.id)
       const ov = hostOverrideOf(S.prefs, h) ?? {}
-      const res = S.ui.testResult[h.id]
-      const tl = transportLabel(h)
-      const sshVal = ov.sshHost ?? (h.custom ? (h.sshHost ?? '') : '')
-      const showSsh = h.kind !== 'local' && h.kind !== 'wsl'
-      const candSelect =
-        h.kind === 'paired' && cands.length
-          ? `<select class="sel hsel" data-host-ssh-pick="${esc(h.id)}" aria-label="${L('选择 ~/.ssh/config 别名', 'Choose ~/.ssh/config alias')}"><option value="">${L('选择 SSH 别名…', 'Select SSH alias…')}</option>${cands.map((c) => `<option value="${esc(c)}" ${c === sshVal ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`
-          : ''
-      const testLabel = res?.busy
-        ? L('测试中…', 'Testing…')
-        : h.kind === 'paired' && !sshVal
-          ? L('绑定并测试', 'Bind & test')
-          : L('测试', 'Test')
-      return `<div class="hrow ${hid ? 'hidden' : ''}">${statusDot(h)}<div class="hn"><b>${esc(alias(h))}</b><small class="num">${kindLabel(L, h.kind)}${tl ? ' · ' + tl : ''}</small></div>
-        <div class="ha"><button class="dm-ib" type="button" data-act="host-hide" data-id="${esc(h.id)}" aria-pressed="${hid}" aria-label="${hid ? L('取消隐藏', 'Show') : L('隐藏并停采', 'Hide & stop sampling')}">${ic(hid ? 'eyeoff' : 'eye', 13)}</button>${h.custom ? `<button class="dm-ib" type="button" data-act="host-del" data-id="${esc(h.id)}" title="${L('删除设备', 'Delete device')}" aria-label="${L('删除设备', 'Delete device')}">${ic('trash', 13)}</button>` : ''}</div>
-        <div class="hx" ${!showSsh ? 'style="grid-template-columns:minmax(0,1fr)"' : ''}><input class="field-in" data-host-alias="${esc(h.id)}" value="${esc(ov.alias ?? '')}" maxlength="24" placeholder="${L('别名', 'Alias')}" aria-label="${L('别名', 'Alias')}">${showSsh ? `<input class="field-in" data-host-ssh="${esc(h.id)}" value="${esc(sshVal)}" placeholder="${L('SSH 别名或 user@host', 'SSH alias or user@host')}" aria-label="SSH"><button class="mini-btn" type="button" data-act="host-test" data-id="${esc(h.id)}" ${res?.busy ? 'disabled' : ''}>${testLabel}</button>` : ''}</div>
-        ${candSelect ? `<div class="hpick">${candSelect}</div>` : ''}
-        ${res && !res.busy ? `<div class="res ${res.ok ? '' : 'sev-crit'}" style="${res.ok ? 'color:var(--dm-ok)' : ''}">${esc(res.t)}</div>` : ''}
+      return `<div class="hrow ${hid ? 'hidden' : ''}">${statusDot(h)}
+        <div class="hn"><b>${esc(h.name)}</b><small>${kindLabel(L, h.kind)} · ${statusWord(L, h.status)}</small></div>
+        <div class="ha"><input class="field-in" data-host-alias="${esc(h.id)}" value="${esc(ov.alias ?? '')}" maxlength="24" placeholder="${L('显示名称', 'Display name')}" aria-label="${L('显示名称', 'Display name')}">
+        <button class="dm-ib" type="button" data-act="host-hide" data-id="${esc(h.id)}" aria-pressed="${hid}" aria-label="${hid ? L('显示', 'Show') : L('隐藏并停采', 'Hide and stop sampling')}">${ic(hid ? 'eyeoff' : 'eye', 13)}</button></div>
       </div>`
-    })
-    .join('')
-}
-
-function sshCandidatesSection()         {
-  const cands = unboundSshCandidates()
-  if (!cands.length) return ''
-  return `<div class="dw-sub">${L('发现 ~/.ssh/config 主机（点击添加监控）', 'Found in ~/.ssh/config (click to add)')}</div><div class="cand-chips">${cands
-    .slice(0, 16)
-    .map((c) => `<button class="chip" type="button" data-act="ssh-add-cand" data-v="${esc(c)}">${ic('plus', 11)}${esc(c)}</button>`)
-    .join('')}</div>`
+    }).join('')
 }
 
 function configMsgInner()         {
@@ -3020,9 +2843,9 @@ function drawerBody()         {
     ['disk', L('磁盘', 'Disk')]
   ]
 
-  // 1. General (常规)
+  const windows = S.hosts.some((h) => h.kind === 'local' && h.caps.os === 'win32')
   const secGeneral = `<section class="dw-sec" data-sec="general">
-    <div class="dw-sec-h">${L('常规', 'General')}</div>
+    <div class="dw-sec-h">${L('采集与节能', 'Sampling and power')}</div>
     <div class="dw-group">
       ${fdSeg(
         'power.profile',
@@ -3041,17 +2864,21 @@ function drawerBody()         {
         ['1h', '1h'],
         ['6h', '6h']
       ])}
-      ${fdSeg('display.tempUnit', L('温度单位', 'Temperature unit'), '', [
-        ['C', '°C'],
-        ['F', '°F']
-      ])}
       ${fdSw(
         'alerts.enabled',
         L('异常告警', 'Threshold alerts'),
         L('开启后高温或高占用时显示高亮，并在状态栏自动提示', 'Highlight high load or temps and auto-alert in the status bar')
       )}
+      ${S.prefs.alerts.enabled ? `<div class="web-note">${L('警告 / 严重', 'Warning / Critical')} · CPU 75 / 90% · ${L('内存', 'Memory')} 80 / 92% · ${L('磁盘', 'Disk')} 80 / 90%</div>` : ''}
+    </div>
+  </section>`
+
+  const preferences = `<div class="dw-sub-h">${L('数据与语言', 'Data and language')}</div>
+    <div class="dw-group">
+      ${fdSeg('display.tempUnit', L('温度单位', 'Temperature unit'), '', [['C', '°C'], ['F', '°F']])}
+      <div class="fd"><div class="fl"><b>${L('语言', 'Language')}</b></div><span class="dim">${L('跟随 Orca · 简体中文', 'Follows Orca · English')}</span></div>
       <div class="fd">
-        <div class="fl"><b>${L('配置备份', 'Backup')}</b><small>${L('导出或导入 JSON 配置（跨机自动按主机名/SSH 匹配）', 'Export or import JSON (rebinds hosts across machines)')}</small></div>
+        <div class="fl"><b>${L('配置备份', 'Settings backup')}</b><small>${L('JSON 文件，仅保存偏好设置', 'Preferences only, in JSON')}</small></div>
         <div class="dm-cfg-acts">
           <button class="mini-btn" type="button" data-act="cfg-export">${L('导出', 'Export')}</button>
           <button class="mini-btn" type="button" data-act="cfg-import">${L('导入', 'Import')}</button>
@@ -3059,16 +2886,15 @@ function drawerBody()         {
         <input type="file" id="dm-import-file" accept=".json,application/json" hidden>
         <div id="dm-cfg-msg" style="grid-column:1/-1">${configMsgInner()}</div>
       </div>
-    </div>
-  </section>`
+    </div>`
 
   // 2. Display (显示) — two independent sub-groups: Status bar & Sidebar panel
   const subStatusBar = `<div class="dw-sub-wrap" data-sub="statusbar">
-    <div class="dw-sub-h">${L('底部状态栏', 'Status bar')}</div>
     ${noBar ? `<div class="web-note">${L('当前客户端不支持底部状态栏，以下设置只在桌面端生效。', 'This client has no status bar; these settings apply on desktop.')}</div>` : ''}
     <div class="dw-group">
       ${fdSw('statusBar.enabled', L('显示在状态栏', 'Show in status bar'), '', noBar)}
-      ${fdSeg(
+      ${fdSw('statusBar.multi', L('多机常驻', 'Show multiple devices'), L('本机和最多 5 台配对设备，关闭面板后仍刷新', 'Keep this machine and up to five paired devices active when the panel closes'), barOff)}
+      ${sb.multi ? '' : fdSeg(
         'statusBar.trackMode',
         L('跟踪设备', 'Tracked device'),
         '',
@@ -3078,7 +2904,7 @@ function drawerBody()         {
         ],
         barOff
       )}
-      ${sb.trackMode === 'pin-device' ? fdSel('statusBar.pinnedHostId', L('锁定目标', 'Locked device'), '', visHosts, barOff) : ''}
+      ${!sb.multi && sb.trackMode === 'pin-device' ? fdSel('statusBar.pinnedHostId', L('锁定目标', 'Locked device'), '', visHosts, barOff) : ''}
       <div class="fd stack ${barOff ? 'off' : ''}">
         <div class="fl">
           <b>${L('显示字段', 'Fields')}</b>
@@ -3091,7 +2917,7 @@ function drawerBody()         {
           )
           .join('')}</div>
       </div>
-      ${noBar ? '' : `<div class="fd stack preview-row"><div class="preview" id="dm-sbprev">${sbPreview()}</div></div>`}
+      ${noBar || barOff ? '' : `<div class="fd stack preview-row"><div class="preview" id="dm-sbprev">${sbPreview()}</div></div>`}
     </div>
   </div>`
 
@@ -3103,15 +2929,17 @@ function drawerBody()         {
         ['compact', L('紧凑列表', 'Compact list')]
       ])}
       ${fdSw('metrics.disk', L('磁盘容量', 'Disk capacity'), L('在一览与详情中展示磁盘余量与盘温', 'Show disk capacity and drive temp in Overview & Detail'))}
-      ${fdSw('metrics.network', L('网络速率', 'Network rate'), L('在详情页展示实时下载与上传速率', 'Show live download and upload rates on Detail'))}
+      ${windows ? '' : fdSw('metrics.network', L('网络速率', 'Network rate'), L('在详情页展示实时下载与上传速率', 'Show live download and upload rates in device details'))}
       ${fdSw('metrics.battery', L('电池状态', 'Battery status'), L('关闭时在放电或电量 ≤20% 时自动显示', 'When off, auto-shows while discharging or ≤20%'))}
     </div>
   </div>`
 
   const secDisplay = `<section class="dw-sec" data-sec="display">
-    <div class="dw-sec-h">${L('显示', 'Display')}</div>
+    <div class="dw-sec-h">${L('显示与状态栏', 'Display and status bar')}</div>
     ${subStatusBar}
-    ${subPanel}
+    ${windows ? `<div class="dw-sub-h">${L('桌面浮窗', 'Floating HUD')}</div>
+      <div class="dw-group"><div class="fd"><div class="fl"><b>Monitor HUD</b><small>${L('拖动定位，右键调整置顶和透明度', 'Drag to move. Right-click for opacity and pinning.')}</small></div>
+      <button class="mini-btn" type="button" data-act="hud">${ic('window', 12)} ${L('显示 / 隐藏', 'Show / hide')}</button></div></div>` : ''}
   </section>`
 
   // 3. Devices (设备)
@@ -3122,17 +2950,18 @@ function drawerBody()         {
   const secDevices = `<section class="dw-sec" data-sec="devices">
     <div class="dw-sec-h">${L('设备', 'Devices')}</div>
     ${hostSearch}
-    <div class="dw-group"><div id="dm-hl">${hostListInner()}</div></div>
-    <div id="dm-ssh-cands">${sshCandidatesSection()}</div>
-    <div class="dw-sub">${L('手动添加 SSH 主机', 'Add SSH host manually')}</div>
-    <div class="addh"><input class="field-in" id="dm-add-a" placeholder="${L('别名', 'Alias')}" maxlength="24" aria-label="${L('别名', 'Alias')}"><input class="field-in" id="dm-add-s" placeholder="user@host" aria-label="SSH"><button class="mini-btn pri" type="button" data-act="host-add" aria-label="${L('添加', 'Add')}">${ic('plus', 12)}</button></div>
+    <div class="dw-group">
+    ${windows ? fdSw('hosts.showWsl', L('运行中的 WSL', 'Running WSL distributions')) : ''}
+    <div id="dm-hl">${hostListInner()}</div></div>
+    ${subPanel}
+    ${preferences}
   </section>`
 
-  return secGeneral + secDisplay + secDevices
+  return secDisplay + secGeneral + secDevices
 }
 
 function drawerInner()         {
-  return `<div class="dw-top"><button class="dm-ib" type="button" data-act="drawer-x" aria-label="${L('关闭设置', 'Close settings')}">${ic('back', 15)}</button><b>${L('设置', 'Settings')}</b></div>
+  return `<div class="dw-top"><button class="dm-ib" type="button" data-act="drawer-x" aria-label="${L('关闭设置', 'Close settings')}">${ic('back', 15)}</button><b>Monitor · ${L('设置', 'Settings')}</b></div>
     <div class="dw-body" id="dm-dwb">${drawerBody()}</div>`
 }
 
@@ -3146,7 +2975,6 @@ exports.fleetLine = fleetLine;
 exports.topbar = topbar;
 exports.footInner = footInner;
 exports.noticeInner = noticeInner;
-exports.sshTimingTitle = sshTimingTitle;
 exports.overviewCard = overviewCard;
 exports.overviewGroups = overviewGroups;
 exports.overviewListInner = overviewListInner;
@@ -3164,7 +2992,6 @@ exports.detailView = detailView;
 exports.sbPreview = sbPreview;
 exports.hostsSorted = hostsSorted;
 exports.hostListInner = hostListInner;
-exports.sshCandidatesSection = sshCandidatesSection;
 exports.configMsgInner = configMsgInner;
 exports.drawerBody = drawerBody;
 exports.drawerInner = drawerInner;
@@ -3193,7 +3020,6 @@ const S        = {
   focusId: 'local',
   trackedId: null,
   hosts: [],
-  sshCandidates: [],
   history: new Map(),
   diag: null,
   ledger: [],
@@ -3211,9 +3037,6 @@ const S        = {
     sparkHover: null,
     ovQuery: '',
     hostQuery: '',
-    testResult: {},
-    bindDraft: {},
-    probing: false,
     toast: null,
     notice: null,
     configMsg: null,
@@ -3237,7 +3060,6 @@ function applySnapshot(s          )       {
   S.focusId = s.focusId
   S.trackedId = s.trackedId
   S.hosts = s.hosts
-  S.sshCandidates = Array.isArray(s.sshCandidates) ? s.sshCandidates : []
   S.history = new Map(Object.entries(s.history ?? {}).map(([id, cols]) => [id, columnsToPoints(cols)]))
   S.diag = s.diag
   S.ledger = s.ledger
@@ -3254,7 +3076,12 @@ function applyDelta(d               )       {
   for (const h of d.hosts) {
     const i = byId.get(h.id)
     if (i == null) S.hosts.push(h)
-    else S.hosts[i] = h
+    else {
+      if (h.kind === 'paired' && S.hosts[i].caps.transport !== h.caps.transport) {
+        for (const p of S.history.get(h.id) ?? []) p.cpu = null
+      }
+      S.hosts[i] = h
+    }
   }
   if (d.removed.length) {
     S.hosts = S.hosts.filter((h) => !d.removed.includes(h.id))
@@ -3279,7 +3106,6 @@ function applyDelta(d               )       {
   S.ledger = d.ledger
   if (d.prefs) S.prefs = normalizePrefs(d.prefs)
   if (d.notice !== undefined) S.workerNotice = d.notice
-  if (Array.isArray(d.sshCandidates)) S.sshCandidates = d.sshCandidates
 }
 
 /** Merges full-resolution on-demand columnar history while preserving any newer delta points. */
@@ -3335,7 +3161,7 @@ function chartNow(h          )         {
 function diagList(h          )                                   {
   if (h.status !== 'full' || !h.metrics) return []
   return [
-    { k: 'procs', label: L('进程', 'Processes') },
+    ...(h.caps.transport === 'monitor-agent' ? [] : [{ k: 'procs'         , label: L('进程', 'Processes') }]),
     { k: 'disk', label: L('磁盘', 'Disk') },
     { k: 'cores', label: L('分核', 'Cores') },
     { k: 'sensors', label: L('传感器', 'Sensors') }
@@ -3370,6 +3196,12 @@ exports.activeDiag = activeDiag;
 
 const clamp = (v        , lo        , hi        )         => Math.max(lo, Math.min(hi, v))
 const f1 = (v        )         => (Math.round(v * 10) / 10).toFixed(1)
+// Light Orca workloads often use a fraction of one percent of a many-core host.
+function pairedCpuPct(v               )         {
+  if (v == null || v <= 0 || v >= 10 || !Number.isFinite(v)) return pct(v)
+  if (v >= 1) return Number(v.toFixed(1)) + '%'
+  return v < 0.01 ? '<0.01%' : v.toFixed(2) + '%'
+}
 const pct = (v                           )         => (v == null || !Number.isFinite(v) ? '—' : `${Math.round(v)}%`)
 
 const GIB = 1024 ** 3
@@ -3522,6 +3354,7 @@ function hardCut(s        , max        )         {
 const jsLen = (s        )         => s.length
 exports.clamp = clamp;
 exports.f1 = f1;
+exports.pairedCpuPct = pairedCpuPct;
 exports.pct = pct;
 exports.GIB = GIB;
 exports.MIB = MIB;
@@ -3919,7 +3752,7 @@ exports.batterySev = batterySev;
 // Compact columnar history encoding and uniform downsampling shared by worker and panel.
 
 function emptyHistColumns()              {
-  return { t: [], cpu: [], mem: [], gpu: [], net: [] }
+  return { t: [], cpu: [], mem: [], gpu: [], net: [], tx: [] }
 }
 
 /** Converts row-oriented history points into a compact columnar wire struct. */
@@ -3930,6 +3763,7 @@ function pointsToColumns(pts                      )              {
   const mem = new Array               (n)
   const gpu = new Array               (n)
   const net = new Array               (n)
+  const tx = new Array               (n)
   for (let i = 0; i < n; i++) {
     const p = pts[i]
     t[i] = p.t
@@ -3937,8 +3771,9 @@ function pointsToColumns(pts                      )              {
     mem[i] = p.mem
     gpu[i] = p.gpu
     net[i] = p.net
+    tx[i] = p.tx ?? null
   }
-  return { t, cpu, mem, gpu, net }
+  return { t, cpu, mem, gpu, net, tx }
 }
 
 /** Decodes a columnar wire struct into row-oriented history points for panel rendering. */
@@ -3952,7 +3787,8 @@ function columnsToPoints(cols                                )              {
       cpu: cols.cpu?.[i] ?? null,
       mem: cols.mem?.[i] ?? null,
       gpu: cols.gpu?.[i] ?? null,
-      net: cols.net?.[i] ?? null
+      net: cols.net?.[i] ?? null,
+      tx: cols.tx?.[i] ?? null
     }
   }
   return out
@@ -4000,10 +3836,10 @@ const powerWord = (L    , s             )         => ({ ac: L('插电', 'AC'), b
 const secStr = (L    , s               )         => (s == null ? L('暂停', 'paused') : `${s}s`)
 
 const kindLabel = (L    , k          )         =>
-  k === 'local' ? L('本机', 'Local') : k === 'wsl' ? 'WSL2' : k === 'paired' ? L('配对服务器', 'Paired') : 'SSH'
+  k === 'local' ? L('本机', 'Local') : k === 'wsl' ? 'WSL2' : L('配对设备', 'Paired')
 
 const statusWord = (L    , st            )         =>
-  ({ full: L('在线', 'online'), basic: L('基础模式', 'basic'), offline: L('离线', 'offline'), auth: L('鉴权失败', 'auth failed'), probing: L('探测中', 'probing') })[st]
+  ({ full: L('在线', 'online'), basic: L('在线', 'online'), offline: L('离线', 'offline'), auth: L('鉴权失败', 'auth failed'), probing: L('探测中', 'probing') })[st]
 
 const agentWord = (L    , st            )         =>
   ({ working: L('运行中', 'working'), waiting: L('待确认', 'waiting'), blocked: L('待确认', 'blocked'), done: L('已完成', 'done') })[st]
@@ -4082,6 +3918,7 @@ function defaultPrefs()        {
     },
     statusBar: {
       enabled: true,
+      multi: true,
       trackMode: 'follow-agent',
       pinnedHostId: 'local',
       fields: {
@@ -4095,11 +3932,11 @@ function defaultPrefs()        {
       }
     },
     hosts: {
+      showWsl: false,
       order: [],
       pinnedIds: [],
       hiddenIds: [],
       overrides: {},
-      customSshHosts: []
     },
     display: {
       tempUnit: 'C',
@@ -4138,25 +3975,7 @@ function normalizeOverrides(raw         )                               {
     if (!isObj(o) || !isSafeId(id)) continue
     const ov               = {}
     if (typeof o.alias === 'string' && o.alias.trim()) ov.alias = o.alias.trim().slice(0, 24)
-    if (typeof o.sshHost === 'string' && validSshHost(o.sshHost.trim())) ov.sshHost = o.sshHost.trim()
-    if (ov.alias || ov.sshHost) out[id] = ov
-  }
-  return out
-}
-
-function normalizeCustomSshHosts(raw         )                  {
-  const out                  = []
-  if (!Array.isArray(raw)) return out
-  const seen = new Set        ()
-  for (const c of raw.slice(0, 128)) {
-    if (!isObj(c)) continue
-    const alias = typeof c.alias === 'string' ? c.alias.trim().slice(0, 24) : ''
-    const sshHost = typeof c.sshHost === 'string' ? c.sshHost.trim() : ''
-    if (!alias || !validSshHost(sshHost)) continue
-    const id = typeof c.id === 'string' && c.id.startsWith('custom:') && isSafeId(c.id) ? c.id : customHostId(alias)
-    if (seen.has(id)) continue
-    seen.add(id)
-    out.push({ id, alias, sshHost })
+    if (ov.alias) out[id] = ov
   }
   return out
 }
@@ -4191,6 +4010,7 @@ function normalizePrefs(input         )        {
     },
     statusBar: {
       enabled: bool(sb.enabled, d.statusBar.enabled),
+      multi: bool(sb.multi, d.statusBar.multi),
       trackMode: pick(sb.trackMode, ['follow-agent', 'pin-device', 'auto-hottest']         , d.statusBar.trackMode),
       pinnedHostId: typeof sb.pinnedHostId === 'string' && sb.pinnedHostId ? sb.pinnedHostId : d.statusBar.pinnedHostId,
       fields: {
@@ -4204,11 +4024,11 @@ function normalizePrefs(input         )        {
       }
     },
     hosts: {
+      showWsl: bool(hosts.showWsl, false),
       order: strList(hosts.order),
       pinnedIds: strList(hosts.pinnedIds),
       hiddenIds: strList(hosts.hiddenIds),
       overrides: normalizeOverrides(hosts.overrides),
-      customSshHosts: normalizeCustomSshHosts(hosts.customSshHosts ?? hosts.customHosts)
     },
     display: {
       tempUnit: pick(display.tempUnit, ['C', 'F']         , d.display.tempUnit),
@@ -4222,7 +4042,7 @@ function normalizePrefs(input         )        {
  * - From `v5`: preserves valid user settings (hosts, display, cadence, density, panel metrics,
  *   status bar fields) while initializing `alerts.enabled` to `false`.
  * - From `v4`–`v1`: preserves user-owned host customizations (`order`, `pinnedIds`, `hiddenIds`,
- *   `overrides`, `customSshHosts`) and `display.tempUnit`, while resetting cadence, overview density,
+ *   `overrides`) and `display.tempUnit`, while resetting cadence, overview density,
  *   history window (`1h`), panel metric toggles (`disk: true`), status bar defaults (`temp: false`,
  *   `disk: false`, `gpuTemp: false`, `trackMode: 'follow-agent'`), and `alerts.enabled: false`.
  */
@@ -4240,34 +4060,17 @@ function migratePrefsToV6(legacy         , fromVersion                  = 'legac
   return normalizePrefs({
     ...d,
     hosts: {
+      showWsl: false,
       order: strList(hosts.order),
       pinnedIds: strList(hosts.pinnedIds),
       hiddenIds: strList(hosts.hiddenIds),
       overrides: normalizeOverrides(hosts.overrides),
-      customSshHosts: normalizeCustomSshHosts(hosts.customSshHosts ?? hosts.customHosts)
     },
     display: {
       ...d.display,
       tempUnit: pick(display.tempUnit, ['C', 'F']         , d.display.tempUnit)
     }
   })
-}
-
-function fnv1aHex(s        )         {
-  let h = 0x811c9dc5
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
-  }
-  return (h >>> 0).toString(16).padStart(8, '0')
-}
-
-function customHostId(alias        )         {
-  const trimmed = alias.trim()
-  const slug = trimmed.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
-  if (!slug) return 'custom:' + fnv1aHex(trimmed)
-  if (/[^\x00-\x7f]/.test(trimmed)) return 'custom:' + slug.slice(0, 39) + '-' + fnv1aHex(trimmed)
-  return 'custom:' + slug.slice(0, 48)
 }
 
 /** Reads a dotted path such as `statusBar.fields.cpu`. */
@@ -4298,12 +4101,10 @@ function exportPrefsJson(prefs       , hosts                             , now =
     const hint                   = {}
     if (h.name) hint.name = h.name
     if (h.info?.hostname) hint.hostname = h.info.hostname
-    if (h.sshHost) hint.sshHost = h.sshHost
-    else if (h.id.startsWith('ssh:')) hint.sshHost = h.id.slice(4)
-    if (hint.name || hint.hostname || hint.sshHost) hostHints[h.id] = hint
+    if (hint.name || hint.hostname) hostHints[h.id] = hint
   }
   const envelope                        = {
-    schema: 'vitals.prefs.v1',
+    schema: 'monitor.prefs.v1',
     exportedAt: new Date(now).toISOString(),
     prefs: normalizePrefs(prefs),
     hostHints
@@ -4314,9 +4115,9 @@ function exportPrefsJson(prefs       , hosts                             , now =
 const PREF_TOP_KEYS = ['power', 'alerts', 'view', 'metrics', 'statusBar', 'hosts', 'display']
 
 /**
- * Parses and normalizes an exported Vitals JSON config (supports both `vitals.prefs.v1`
+ * Parses and normalizes an exported Monitor JSON config (supports current and legacy
  * envelopes and raw prefs JSON). Rebinds cross-machine host IDs (`overrides`, `order`,
- * `pinnedIds`, `hiddenIds`, `statusBar.pinnedHostId`) using secondary hostname / SSH alias keys.
+ * `pinnedIds`, `hiddenIds`, `statusBar.pinnedHostId`) using secondary hostname and display name keys.
  */
 function importPrefsJson(rawJson        , currentHosts                             )                    {
   if (typeof rawJson !== 'string' || rawJson.length === 0) {
@@ -4335,7 +4136,7 @@ function importPrefsJson(rawJson        , currentHosts                          
 
   let rawPrefs
   let rawHints      = {}
-  if (parsed.schema === 'vitals.prefs.v1') {
+  if (parsed.schema === 'monitor.prefs.v1' || parsed.schema === 'vitals.prefs.v1') {
     if (!isObj(parsed.prefs)) return { ok: false, error: 'invalid_format' }
     rawPrefs = parsed.prefs
     if (isObj(parsed.hostHints)) rawHints = parsed.hostHints
@@ -4347,13 +4148,10 @@ function importPrefsJson(rawJson        , currentHosts                          
 
   const base = normalizePrefs(rawPrefs)
   const exactIds = new Set(currentHosts.map((h) => h.id))
-  const bySsh = new Map                ()
   const byHost = new Map                ()
   const byName = new Map                ()
   for (const h of currentHosts) {
     if (!h.id || h.id === 'local') continue
-    if (h.sshHost) bySsh.set(h.sshHost.toLowerCase(), h.id)
-    if (h.id.startsWith('ssh:')) bySsh.set(h.id.slice(4).toLowerCase(), h.id)
     if (h.info?.hostname) byHost.set(h.info.hostname.toLowerCase(), h.id)
     if (h.name) byName.set(h.name.toLowerCase(), h.id)
   }
@@ -4364,17 +4162,6 @@ function importPrefsJson(rawJson        , currentHosts                          
     const cached = rebindMap.get(oldId)
     if (cached) return cached
     const hint = Object.hasOwn(rawHints, oldId) && isObj(rawHints[oldId]) ? (rawHints[oldId]                    ) : undefined
-    const ov = Object.hasOwn(base.hosts.overrides, oldId) ? base.hosts.overrides[oldId] : undefined
-    const sshCandidates = [ov?.sshHost, hint?.sshHost, oldId.startsWith('ssh:') ? oldId.slice(4) : undefined]
-    for (const s of sshCandidates) {
-      if (typeof s === 'string' && s.trim()) {
-        const hit = bySsh.get(s.trim().toLowerCase())
-        if (hit) {
-          rebindMap.set(oldId, hit)
-          return hit
-        }
-      }
-    }
     const hostCandidates = [hint?.hostname, hint?.name, oldId.startsWith('runtime:') ? oldId.slice(8) : undefined]
     for (const nm of hostCandidates) {
       if (typeof nm === 'string' && nm.trim()) {
@@ -4425,24 +4212,24 @@ exports.defaultPrefs = defaultPrefs;
 exports.validSshHost = validSshHost;
 exports.normalizePrefs = normalizePrefs;
 exports.migratePrefsToV6 = migratePrefsToV6;
-exports.customHostId = customHostId;
 exports.getPath = getPath;
 exports.setPath = setPath;
 exports.exportPrefsJson = exportPrefsJson;
 exports.importPrefsJson = importPrefsJson;
 },
 "src/shared/statusbar.ts": function (exports, __req) {
-// The status bar: single right-aligned item (`devmon-summary`) showing the tracked device's
-// key vitals, icon, tone and single-line tooltip.
+// Shared status bar formatting and stable slot allocation.
 //
 // Orca limits: text ≤ 64 and tooltip ≤ 256 UTF-16 code units, a fixed icon set and five tones.
 // CPU temperature sits right beside CPU when a real sensor exists (never printing text thermal
 // labels). When space runs out, the device name shortens first, then healthy optional fields are
 // dropped; per-component warning or critical alerts (usage or temperature) are always preserved.
 
-const { hardCut, jsLen, middleEllipsis, middleEllipsisUtf16, pct, tempStr } = __req("src/shared/format.ts");
-const { activeAgents, aliasOf, componentTemps, diskPct, effectiveDiskPct, hostWorst, isDown, memPct, pressure, sevOf, tempSevOf, tempSummary, thermalSev, tightestDisk, worstOf } = __req("src/shared/health.ts");
+const { hardCut, jsLen, middleEllipsis, middleEllipsisUtf16, pairedCpuPct, pct, tempStr } = __req("src/shared/format.ts");
+const { activeAgents, aliasOf, componentTemps, diskPct, effectiveDiskPct, hostWorst, isDown, memPct, pressure, sortedByUserOrder, isHidden, sevOf, tempSevOf, tempSummary, thermalSev, tightestDisk, worstOf } = __req("src/shared/health.ts");
 const { agoStr, kindLabel, powerWord, profWord, secStr, tempSrcWord, tr } = __req("src/shared/i18n.ts");
+
+
 
 const TEXT_MAX = 64
 const TIP_MAX = 256
@@ -4450,7 +4237,32 @@ const TIP_MAX = 256
 const NAME_STEPS = [16, 12, 8]
 const HOTTEST_COOLDOWN_MS = 10_000
 
-const STATUS_ITEM_IDS = ['devmon-summary']
+const STATUS_ITEM_IDS = ['devmon-summary', 'devmon-device-1', 'devmon-device-2', 'devmon-device-3', 'devmon-device-4', 'devmon-device-5']
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /** Short device name for tight panel columns (`k8s-node-05` → `k8s-…-05`). */
 const shortName = (prefs       , h          )         => middleEllipsis(aliasOf(prefs, h))
@@ -4506,10 +4318,18 @@ const toneOf = (sev     )             => (sev === 'crit' ? 'danger' : sev === 'w
 
 const downText = (L    , h          , now        )         =>
   h.status === 'auth'
-    ? L('SSH 鉴权失败', 'SSH auth failed')
+    ? L('鉴权失败', 'Auth failed')
     : h.lastSeen
       ? `${L('离线', 'Offline')} (${agoStr(L, now - h.lastSeen)})`
       : L('离线', 'Offline')
+
+
+
+
+
+
+
+
 
 /** Text of the single right-aligned status bar item, within TEXT_MAX (UTF-16 code units). */
 function summary(c               , h          )                                               {
@@ -4523,13 +4343,14 @@ function summary(c               , h          )                                 
   if (h.status === 'probing' || !h.metrics) return { text: hardCut(`${nm}: ${L('探测中', 'probing')}`, TEXT_MAX), sev: 'ok', icon: 'cloud' }
   const m = h.metrics
   const parts         = []
-  const nameSuffix = h.status === 'basic' ? L('(基础)', '(Basic)') : ''
-  const baseName = f.hostName ? nm + nameSuffix : h.status === 'basic' ? L('基础', 'Basic') : ''
+  const nameSuffix = h.status === 'basic' ? L('(配对)', '(Paired)') : ''
+  const baseName = f.hostName ? nm + nameSuffix : h.status === 'basic' ? L('配对', 'Paired') : ''
   const name              = baseName ? { k: 'name', t: baseName, sev: 'ok' } : null
   if (name) parts.push(name)
   const mem = memPct(h)
   const memSev = sevOf(c.prefs, 'memory', mem)
   if (h.status === 'basic') {
+    if (f.cpu && m.orcaCpu != null) parts.push({ k: 'cpu', t: 'Orca CPU ' + pairedCpuPct(m.orcaCpu), sev: 'ok' })
     if (f.memory || memSev !== 'ok') parts.push({ k: 'mem', t: `${en ? 'Mem' : '内存'} ${pct(mem)}`, sev: memSev })
     if (m.load) parts.push({ k: 'load', t: `${en ? 'Load' : '负载'} ${m.load[0].toFixed(2)}`, sev: 'ok' })
   } else {
@@ -4658,12 +4479,12 @@ function tooltip(c               , h          )         {
     lines.push(t)
     prio.push(n)
   }
-  const track = {
+  const track = c.prefs.statusBar.multi && c.hosts.some((x) => x.kind === 'paired') ? L('常驻', 'Pinned') : {
     'follow-agent': L('跟随当前设备', 'Follow active'),
     'pin-device': L('已锁定', 'Locked'),
     'auto-hottest': L('最高负载', 'Hottest')
   }[p.statusBar.trackMode]
-  add(`${aliasOf(p, h)} (${kindLabel(L, h.kind)} · ${track})`, 10)
+  add(`Monitor · ${aliasOf(p, h)} (${kindLabel(L, h.kind)} · ${track})`, 10)
   const m = h.metrics
   const memLine = () => {
     const mm = m?.mem
@@ -4676,11 +4497,12 @@ function tooltip(c               , h          )         {
     add(L(`状态: 离线${h.lastSeen ? ` · 上次在线 ${agoStr(L, c.now - h.lastSeen)}` : ''}`, `Status: offline${h.lastSeen ? ` · last seen ${agoStr(L, c.now - h.lastSeen)}` : ''}`), 10)
     if (h.error) add(h.error, 9)
   } else if (h.status === 'auth') {
-    add(L('状态: SSH 鉴权失败，已停止重试', 'Status: SSH auth failed, retries stopped'), 10)
+    add(L('状态: 鉴权失败，已停止重试', 'Status: Auth failed, retries stopped'), 10)
     if (h.error) add(h.error, 9)
   } else if (h.status === 'basic' && m) {
+    add('Orca CPU ' + pairedCpuPct(m.orcaCpu ?? null) + L('（进程估算，整机使用率不可用）', ' (process estimate, system CPU unavailable)'), 10)
     memLine()
-    if (m.load) add(`${L('负载', 'Load')}: ${m.load[0].toFixed(2)} · ${L('基础模式，绑定 SSH 解锁完整指标', 'Basic mode, bind SSH for full metrics')}`, 8)
+    if (m.load && m.load[0] > 0) add(`${L('负载', 'Load')}: ${m.load[0].toFixed(2)}`, 8)
   } else if (h.status === 'full' && m) {
     const cores = h.info?.cores ?? m.cores?.length ?? 0
     add(`CPU: ${pct(m.cpu)} (${cores}${L('核', 'C')}${m.load ? `, ${L('负载', 'Load')} ${m.load[0].toFixed(2)}` : ''})`, sevOf(p, 'cpu', m.cpu) === 'ok' ? 8 : 10)
@@ -4725,7 +4547,7 @@ function tooltip(c               , h          )         {
   }
   const per = h.kind === 'local' ? c.cadence.local : h.period ?? c.cadence.tracked
   add(`${L('刷新', 'Cadence')}: ${profWord(L, p.power.profile)} · ${powerWord(L, c.cadence.eff)} ${secStr(L, per)}`, 4)
-  add(L('点击切换右侧边栏', 'Click to toggle sidebar'), 2)
+  add(c.prefs.statusBar.multi ? L('点击查看设备', 'Click to view device') : L('点击切换右侧边栏', 'Click to toggle sidebar'), 2)
   const sep = ' | '
   while (jsLen(lines.join(sep)) > TIP_MAX) {
     let mi = -1
@@ -4739,9 +4561,43 @@ function tooltip(c               , h          )         {
   return hardCut(lines.join(sep), TIP_MAX)
 }
 
-/** The single right-aligned status bar item for `h` (empty when disabled or no host). */
+/** Local first, then visible paired machines. Changes in focus and health never reorder slots. */
+function residentHosts(prefs       , hosts            )             {
+  if (!prefs.statusBar.enabled || !prefs.statusBar.multi) return []
+  const pins = prefs.hosts.pinnedIds
+  const rank = (h          ) => h.kind === 'local' ? -1 : pins.includes(h.id) ? pins.indexOf(h.id) : pins.length
+  const eligible = hosts.filter((h) => (h.kind === 'local' || h.kind === 'paired') && !isHidden(prefs, h.id))
+  return sortedByUserOrder(prefs, eligible).sort((a, b) => rank(a) - rank(b)).slice(0, STATUS_ITEM_IDS.length)
+}
+
+function compact(c               , h          , index        )             {
+  const s = summary(c, h)
+  const L = tr(c.locale)
+  const name = h.kind === 'local' ? 'Local' : middleEllipsisUtf16(aliasOf(c.prefs, h).replace(/^([A-Z])[a-z]+([A-Z])[a-z]+(\d+)$/, '$1$2$3'), 12)
+  const parts = [name]
+  if (isDown(h)) parts.push(downText(L, h, c.now))
+  else if (!h.metrics || h.status === 'probing') parts.push('…')
+  else {
+    const f = c.prefs.statusBar.fields
+    const t = componentTemps(h)
+    const d = tightestDisk(h)
+    const unit = c.prefs.display.tempUnit
+    if (h.status === 'basic') {
+      if (f.cpu) parts.push('Orca CPU ' + pairedCpuPct(h.metrics.orcaCpu ?? null))
+    } else if (f.cpu || sevOf(c.prefs, 'cpu', h.metrics.cpu) !== 'ok') parts.push('C:' + pct(h.metrics.cpu))
+    if (t.cpu != null && (f.temp || tempSevOf('cpu', t.cpu, c.prefs) !== 'ok')) parts.push(tempStr(t.cpu, unit))
+    if (f.memory || sevOf(c.prefs, 'memory', memPct(h)) !== 'ok') parts.push('M:' + pct(memPct(h)))
+    if (f.gpu && gpuLive(h)) parts.push('G:' + pct(h.metrics.gpu .util))
+    if (t.gpu != null && (f.gpuTemp || tempSevOf('gpu', t.gpu, c.prefs) !== 'ok')) parts.push(tempStr(t.gpu, unit))
+    if (d && (f.disk || sevOf(c.prefs, 'disk', effectiveDiskPct(d)) === 'crit')) parts.push('D:' + pct(diskPct(d)))
+  }
+  return { id: STATUS_ITEM_IDS[index], text: hardCut(parts.join(' '), TEXT_MAX), icon: s.icon, tone: toneOf(s.sev), tooltip: tooltip(c, h) }
+}
+
 function statusItems(c               , h                 )               {
   if (!c.prefs.statusBar.enabled || !h) return []
+  const slots = residentHosts(c.prefs, c.hosts)
+  if (slots.some((v) => v.kind === 'paired')) return slots.map((v, i) => compact(c, v, i))
   const tip = tooltip(c, h)
   const s = summary(c, h)
   return [{ id: 'devmon-summary', icon: s.icon, text: s.text, tone: s.sev === 'ok' && c.accent ? 'accent' : toneOf(s.sev), tooltip: tip }]
@@ -4756,6 +4612,7 @@ exports.gpuLive = gpuLive;
 exports.pickTarget = pickTarget;
 exports.summary = summary;
 exports.tooltip = tooltip;
+exports.residentHosts = residentHosts;
 exports.statusItems = statusItems;
 }
 };

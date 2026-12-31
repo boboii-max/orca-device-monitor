@@ -1,12 +1,11 @@
-// The status bar: single right-aligned item (`devmon-summary`) showing the tracked device's
-// key vitals, icon, tone and single-line tooltip.
+// Shared status bar formatting and stable slot allocation.
 //
 // Orca limits: text ≤ 64 and tooltip ≤ 256 UTF-16 code units, a fixed icon set and five tones.
 // CPU temperature sits right beside CPU when a real sensor exists (never printing text thermal
 // labels). When space runs out, the device name shortens first, then healthy optional fields are
 // dropped; per-component warning or critical alerts (usage or temperature) are always preserved.
 
-import { hardCut, jsLen, middleEllipsis, middleEllipsisUtf16, pct, tempStr } from './format.ts'
+import { hardCut, jsLen, middleEllipsis, middleEllipsisUtf16, pairedCpuPct, pct, tempStr } from './format.ts'
 import {
   activeAgents,
   aliasOf,
@@ -17,6 +16,8 @@ import {
   isDown,
   memPct,
   pressure,
+  sortedByUserOrder,
+  isHidden,
   sevOf,
   tempSevOf,
   tempSummary,
@@ -34,7 +35,7 @@ export const TIP_MAX = 256
 export const NAME_STEPS = [16, 12, 8] as const
 export const HOTTEST_COOLDOWN_MS = 10_000
 
-export const STATUS_ITEM_IDS = ['devmon-summary'] as const
+export const STATUS_ITEM_IDS = ['devmon-summary', 'devmon-device-1', 'devmon-device-2', 'devmon-device-3', 'devmon-device-4', 'devmon-device-5'] as const
 export type StatusItemId = (typeof STATUS_ITEM_IDS)[number]
 
 export type StatusIcon = 'activity' | 'gauge' | 'zap' | 'database' | 'cloud' | 'terminal' | 'bot' | 'warning' | 'error' | 'refresh'
@@ -115,7 +116,7 @@ const toneOf = (sev: Sev): StatusTone => (sev === 'crit' ? 'danger' : sev === 'w
 
 const downText = (L: Tr, h: HostView, now: number): string =>
   h.status === 'auth'
-    ? L('SSH 鉴权失败', 'SSH auth failed')
+    ? L('鉴权失败', 'Auth failed')
     : h.lastSeen
       ? `${L('离线', 'Offline')} (${agoStr(L, now - h.lastSeen)})`
       : L('离线', 'Offline')
@@ -140,13 +141,14 @@ export function summary(c: StatusContext, h: HostView): { text: string; sev: Sev
   if (h.status === 'probing' || !h.metrics) return { text: hardCut(`${nm}: ${L('探测中', 'probing')}`, TEXT_MAX), sev: 'ok', icon: 'cloud' }
   const m = h.metrics
   const parts: Part[] = []
-  const nameSuffix = h.status === 'basic' ? L('(基础)', '(Basic)') : ''
-  const baseName = f.hostName ? nm + nameSuffix : h.status === 'basic' ? L('基础', 'Basic') : ''
+  const nameSuffix = h.status === 'basic' ? L('(配对)', '(Paired)') : ''
+  const baseName = f.hostName ? nm + nameSuffix : h.status === 'basic' ? L('配对', 'Paired') : ''
   const name: Part | null = baseName ? { k: 'name', t: baseName, sev: 'ok' } : null
   if (name) parts.push(name)
   const mem = memPct(h)
   const memSev = sevOf(c.prefs, 'memory', mem)
   if (h.status === 'basic') {
+    if (f.cpu && m.orcaCpu != null) parts.push({ k: 'cpu', t: 'Orca CPU ' + pairedCpuPct(m.orcaCpu), sev: 'ok' })
     if (f.memory || memSev !== 'ok') parts.push({ k: 'mem', t: `${en ? 'Mem' : '内存'} ${pct(mem)}`, sev: memSev })
     if (m.load) parts.push({ k: 'load', t: `${en ? 'Load' : '负载'} ${m.load[0].toFixed(2)}`, sev: 'ok' })
   } else {
@@ -275,12 +277,12 @@ export function tooltip(c: StatusContext, h: HostView): string {
     lines.push(t)
     prio.push(n)
   }
-  const track = {
+  const track = c.prefs.statusBar.multi && c.hosts.some((x) => x.kind === 'paired') ? L('常驻', 'Pinned') : {
     'follow-agent': L('跟随当前设备', 'Follow active'),
     'pin-device': L('已锁定', 'Locked'),
     'auto-hottest': L('最高负载', 'Hottest')
   }[p.statusBar.trackMode]
-  add(`${aliasOf(p, h)} (${kindLabel(L, h.kind)} · ${track})`, 10)
+  add(`Monitor · ${aliasOf(p, h)} (${kindLabel(L, h.kind)} · ${track})`, 10)
   const m = h.metrics
   const memLine = () => {
     const mm = m?.mem
@@ -293,11 +295,12 @@ export function tooltip(c: StatusContext, h: HostView): string {
     add(L(`状态: 离线${h.lastSeen ? ` · 上次在线 ${agoStr(L, c.now - h.lastSeen)}` : ''}`, `Status: offline${h.lastSeen ? ` · last seen ${agoStr(L, c.now - h.lastSeen)}` : ''}`), 10)
     if (h.error) add(h.error, 9)
   } else if (h.status === 'auth') {
-    add(L('状态: SSH 鉴权失败，已停止重试', 'Status: SSH auth failed, retries stopped'), 10)
+    add(L('状态: 鉴权失败，已停止重试', 'Status: Auth failed, retries stopped'), 10)
     if (h.error) add(h.error, 9)
   } else if (h.status === 'basic' && m) {
+    add('Orca CPU ' + pairedCpuPct(m.orcaCpu ?? null) + L('（进程估算，整机使用率不可用）', ' (process estimate, system CPU unavailable)'), 10)
     memLine()
-    if (m.load) add(`${L('负载', 'Load')}: ${m.load[0].toFixed(2)} · ${L('基础模式，绑定 SSH 解锁完整指标', 'Basic mode, bind SSH for full metrics')}`, 8)
+    if (m.load && m.load[0] > 0) add(`${L('负载', 'Load')}: ${m.load[0].toFixed(2)}`, 8)
   } else if (h.status === 'full' && m) {
     const cores = h.info?.cores ?? m.cores?.length ?? 0
     add(`CPU: ${pct(m.cpu)} (${cores}${L('核', 'C')}${m.load ? `, ${L('负载', 'Load')} ${m.load[0].toFixed(2)}` : ''})`, sevOf(p, 'cpu', m.cpu) === 'ok' ? 8 : 10)
@@ -342,7 +345,7 @@ export function tooltip(c: StatusContext, h: HostView): string {
   }
   const per = h.kind === 'local' ? c.cadence.local : h.period ?? c.cadence.tracked
   add(`${L('刷新', 'Cadence')}: ${profWord(L, p.power.profile)} · ${powerWord(L, c.cadence.eff)} ${secStr(L, per)}`, 4)
-  add(L('点击切换右侧边栏', 'Click to toggle sidebar'), 2)
+  add(c.prefs.statusBar.multi ? L('点击查看设备', 'Click to view device') : L('点击切换右侧边栏', 'Click to toggle sidebar'), 2)
   const sep = ' | '
   while (jsLen(lines.join(sep)) > TIP_MAX) {
     let mi = -1
@@ -356,9 +359,43 @@ export function tooltip(c: StatusContext, h: HostView): string {
   return hardCut(lines.join(sep), TIP_MAX)
 }
 
-/** The single right-aligned status bar item for `h` (empty when disabled or no host). */
+/** Local first, then visible paired machines. Changes in focus and health never reorder slots. */
+export function residentHosts(prefs: Prefs, hosts: HostView[]): HostView[] {
+  if (!prefs.statusBar.enabled || !prefs.statusBar.multi) return []
+  const pins = prefs.hosts.pinnedIds
+  const rank = (h: HostView) => h.kind === 'local' ? -1 : pins.includes(h.id) ? pins.indexOf(h.id) : pins.length
+  const eligible = hosts.filter((h) => (h.kind === 'local' || h.kind === 'paired') && !isHidden(prefs, h.id))
+  return sortedByUserOrder(prefs, eligible).sort((a, b) => rank(a) - rank(b)).slice(0, STATUS_ITEM_IDS.length)
+}
+
+function compact(c: StatusContext, h: HostView, index: number): StatusItem {
+  const s = summary(c, h)
+  const L = tr(c.locale)
+  const name = h.kind === 'local' ? 'Local' : middleEllipsisUtf16(aliasOf(c.prefs, h).replace(/^([A-Z])[a-z]+([A-Z])[a-z]+(\d+)$/, '$1$2$3'), 12)
+  const parts = [name]
+  if (isDown(h)) parts.push(downText(L, h, c.now))
+  else if (!h.metrics || h.status === 'probing') parts.push('…')
+  else {
+    const f = c.prefs.statusBar.fields
+    const t = componentTemps(h)
+    const d = tightestDisk(h)
+    const unit = c.prefs.display.tempUnit
+    if (h.status === 'basic') {
+      if (f.cpu) parts.push('Orca CPU ' + pairedCpuPct(h.metrics.orcaCpu ?? null))
+    } else if (f.cpu || sevOf(c.prefs, 'cpu', h.metrics.cpu) !== 'ok') parts.push('C:' + pct(h.metrics.cpu))
+    if (t.cpu != null && (f.temp || tempSevOf('cpu', t.cpu, c.prefs) !== 'ok')) parts.push(tempStr(t.cpu, unit))
+    if (f.memory || sevOf(c.prefs, 'memory', memPct(h)) !== 'ok') parts.push('M:' + pct(memPct(h)))
+    if (f.gpu && gpuLive(h)) parts.push('G:' + pct(h.metrics.gpu!.util))
+    if (t.gpu != null && (f.gpuTemp || tempSevOf('gpu', t.gpu, c.prefs) !== 'ok')) parts.push(tempStr(t.gpu, unit))
+    if (d && (f.disk || sevOf(c.prefs, 'disk', effectiveDiskPct(d)) === 'crit')) parts.push('D:' + pct(diskPct(d)))
+  }
+  return { id: STATUS_ITEM_IDS[index], text: hardCut(parts.join(' '), TEXT_MAX), icon: s.icon, tone: toneOf(s.sev), tooltip: tooltip(c, h) }
+}
+
 export function statusItems(c: StatusContext, h: HostView | null): StatusItem[] {
   if (!c.prefs.statusBar.enabled || !h) return []
+  const slots = residentHosts(c.prefs, c.hosts)
+  if (slots.some((v) => v.kind === 'paired')) return slots.map((v, i) => compact(c, v, i))
   const tip = tooltip(c, h)
   const s = summary(c, h)
   return [{ id: 'devmon-summary', icon: s.icon, text: s.text, tone: s.sev === 'ok' && c.accent ? 'accent' : toneOf(s.sev), tooltip: tip }]

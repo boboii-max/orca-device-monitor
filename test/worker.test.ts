@@ -24,7 +24,7 @@ interface Kit {
 const kit = (await import('orca/testing' as string).catch(() => null)) as Kit | null
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-test('worker: hello, prefs v6, single right status bar item, events and clean shutdown', { skip: !kit && 'needs orca plugin test' }, async () => {
+test('worker: hello, prefs v6, right status bar slots, events and clean shutdown', { skip: !kit && 'needs orca plugin test' }, async () => {
   const { mockHost, mountWorker } = kit!
   const host = mockHost({
     results: {
@@ -47,7 +47,6 @@ test('worker: hello, prefs v6, single right status bar item, events and clean sh
     locale: string
     hosts: { id: string; agents: unknown[] }[]
     prefs: { power: { profile: string }; alerts: { enabled: boolean }; view: { overviewDensity: string }; metrics: { disk: boolean; network: boolean; battery: boolean }; display: { chartWindow: string }; statusBar: { fields: { disk: boolean; temp: boolean; gpuTemp: boolean } } }
-    sshCandidates: string[]
   }
   assert.equal(snap.version, '0.1.4')
   assert.equal(snap.locale, 'en-US')
@@ -61,7 +60,7 @@ test('worker: hello, prefs v6, single right status bar item, events and clean sh
   assert.equal(snap.prefs.statusBar.fields.disk, false)
   assert.equal(snap.prefs.statusBar.fields.temp, false)
   assert.equal(snap.prefs.statusBar.fields.gpuTemp, false)
-  assert.ok(Array.isArray(snap.sshCandidates))
+  assert.ok(!('sshCandidates' in snap))
 
   // Unconfirmed pre-hello fallback does not overwrite persisted locale; confirmed devmon.locale does
   const unconfirmed = (await worker.request(
@@ -97,20 +96,28 @@ test('worker: hello, prefs v6, single right status bar item, events and clean sh
   await worker.request('devmon.ui', { stageId: 'local', view: 'detail', diag: null, railIds: [], width: 360 })
   await worker.emit('workspace.changed', { context: null })
   await worker.request('devmon.refresh', { ids: ['local'] })
-  await sleep(1500)
-
-  const histRes = (await worker.request('devmon.hostHistory', { hostId: 'local' }, { panel: 'device-monitor' })) as {
+  // A cold Windows helper can take several seconds to return the first CIM sample.
+  const history = async () => (await worker.request('devmon.hostHistory', { hostId: 'local' }, { panel: 'device-monitor' })) as {
     hostId: string
     history: { t: number[]; cpu: (number | null)[] }
   }
+  let histRes = await history()
+  for (let i = 0; !histRes.history.t.length && i < 40; i++) {
+    await sleep(250)
+    histRes = await history()
+  }
+  await worker.request('devmon.session', {})
   assert.equal(histRes.hostId, 'local')
   assert.ok(Array.isArray(histRes.history.t) && histRes.history.t.length >= 1, 'devmon.hostHistory returns columnar history')
   await assert.rejects(worker.request('devmon.hostHistory', {}))
 
   const sb = host.callsOf('statusBar.update') as { id: string; visible: boolean; text?: string }[]
   assert.ok(sb.length >= 1, 'status bar item updated')
-  assert.ok(sb.every((i) => i.id === 'devmon-summary' && (i.text ?? '').length <= 64))
+  assert.ok(sb.every((i) => /^devmon-(summary|device-[1-5])$/.test(i.id) && (i.text ?? '').length <= 64))
 
+  assert.equal(await worker.command('devmon.statusBarClick'), 'local')
+  assert.ok(worker.posts.some((event) => event.event === 'devmon.focus'))
+  await worker.request('devmon.prefs.set', { path: 'statusBar.multi', value: false })
   assert.equal(await worker.command('devmon.statusBarClick'), 'toggle')
   assert.ok(host.callsOf('commands.run').length === 1, 'clicking status bar toggles the right sidebar')
 

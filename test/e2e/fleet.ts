@@ -109,7 +109,6 @@ function variant(base: HostView, v: Variant, now: number): HostView {
   h.caps.transport = h.status === 'basic' ? 'orca-basic' : 'ssh-controlmaster'
   h.caps.hasBattery = false
   h.error = v.error ?? null
-  h.sshHost = h.kind === 'ssh' ? v.name : null
   h.info = { osLabel: v.os ?? 'Ubuntu 24.04 LTS', cpuModel: 'AMD EPYC 7313P', cores: v.cores ?? 16, hostname: v.name }
   h.agents = (v.agents ?? []).map((a, i) => ({
     terminalId: `${v.id}-t${i}`,
@@ -285,7 +284,6 @@ function bigFleetVariants(): Variant[] {
 /** A snapshot with `n` devices (1, 5 or 32): this machine plus remote copies. */
 export function fleet(base: Snapshot, n: number): Snapshot {
   const snap = clone(base)
-  snap.sshCandidates = ['ubuntu-staging', 'lab-box', 'dev-server']
   const local = snap.hosts.find((h) => h.id === 'local')!
   // Include an idle worktree and a completed agent on single-host view to verify they never clutter the cockpit.
   local.workspaces = [{ id: 'idle-ws', name: 'idle-repo', branch: 'main', state: 'inactive' }]

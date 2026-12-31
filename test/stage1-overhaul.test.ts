@@ -14,7 +14,7 @@ import { emptyHistColumns, pointsToColumns } from '../src/shared/history.ts'
 import { defaultPrefs, setPath } from '../src/shared/prefs.ts'
 import { SshSessionPool } from '../src/worker/ssh-pool.ts'
 import { liveChildren, type ExecResult } from '../src/worker/exec.ts'
-import { cleanupStaleControlDirs, isWindowsShellError, RemoteCollector, type Transport } from '../src/worker/remote.ts'
+import { createControlDir, isWindowsShellError, RemoteCollector, type Transport } from '../src/worker/remote.ts'
 import {
   metricsFromSections,
   metricsFromWinJson,
@@ -86,7 +86,7 @@ test('SshSessionPool: persistent framing, shell state reuse, LRU eviction, timeo
     maxSessions: 2,
     idleMs: 1500,
     maxBufferBytes: 8192,
-    spawnArgs: () => ({ cmd: '/bin/sh', args: ['-s'] })
+    spawnArgs: () => ({ cmd: 'sh', args: ['-s'] })
   })
   try {
     const s1 = pool.get('host-a')
@@ -134,7 +134,7 @@ test('SshSessionPool: persistent framing, shell state reuse, LRU eviction, timeo
   assert.equal(liveChildren(), 0, 'no leaked persistent shell processes')
 })
 
-test('cleanupStaleControlDirs: removes dead-PID dm-<pid>-* directories while keeping live-PID directories', () => {
+test('creating an SSH control directory leaves foreign dm-* directories alone', () => {
   const base = mkdtempSync(join(tmpdir(), 'devmon-stale-'))
   try {
     const deadDir = join(base, 'dm-9999999-dead01')
@@ -143,9 +143,10 @@ test('cleanupStaleControlDirs: removes dead-PID dm-<pid>-* directories while kee
     mkdirSync(deadDir)
     mkdirSync(liveDir)
     mkdirSync(otherDir)
-    const removed = cleanupStaleControlDirs(base)
-    assert.equal(removed, 1)
-    assert.equal(existsSync(deadDir), false, 'stale dead-PID control dir removed')
+    const dir = createControlDir(base)
+    assert.ok(existsSync(dir))
+    rmSync(dir, { recursive: true })
+    assert.equal(existsSync(deadDir), true, 'dead PID is not proof of ownership')
     assert.equal(existsSync(liveDir), true, 'current worker control dir preserved')
     assert.equal(existsSync(otherDir), true, 'unrelated dir untouched')
   } finally {
@@ -432,9 +433,9 @@ test('macOS & multi-GPU/multi-disk/Windows parsers: host_processor_info, plugged
 
   // HistColumns omits unused temp & rtt columns
   const empty = emptyHistColumns()
-  assert.deepEqual(Object.keys(empty).sort(), ['cpu', 'gpu', 'mem', 'net', 't'])
+  assert.deepEqual(Object.keys(empty).sort(), ['cpu', 'gpu', 'mem', 'net', 't', 'tx'])
   const cols = pointsToColumns([{ t: 1, cpu: 10, mem: 20, gpu: null, net: null }])
-  assert.deepEqual(Object.keys(cols).sort(), ['cpu', 'gpu', 'mem', 'net', 't'])
+  assert.deepEqual(Object.keys(cols).sort(), ['cpu', 'gpu', 'mem', 'net', 't', 'tx'])
 
   // parseOrcaEnvironments extracts orcadDeployment.sshTargetId
   const envs = parseOrcaEnvironments(
@@ -449,7 +450,7 @@ test('macOS & multi-GPU/multi-disk/Windows parsers: host_processor_info, plugged
   assert.equal(envs[0]?.sshTargetId, 'ssh-opaque-1')
 })
 
-test('Engine: zero-idle when no UI, no resetDeltas on panel open, priority queue, Orca SSH auto-bind, AlertGate, and slim settingsSet', async () => {
+test('Engine: zero-idle when no UI, no resetDeltas on panel open, priority queue, Orca pairing isolation, AlertGate, and slim settingsSet', async () => {
   const clock = new FakeClock(1_000_000)
   const store = new Map<string, unknown>()
   const settingsCalls: [string, unknown][] = []
@@ -529,7 +530,7 @@ test('Engine: zero-idle when no UI, no resetDeltas on panel open, priority queue
       return null
     },
     remote: (t) => {
-      const dest = t.kind === 'ssh' ? t.dest : t.distro
+      const dest = t.distro
       remoteTransports.set(dest, { fail: false })
       return new RemoteCollector({
         measureRtt: true,
@@ -548,19 +549,15 @@ test('Engine: zero-idle when no UI, no resetDeltas on panel open, priority queue
         async close() {}
       })
     },
-    basic: async () => ({ ok: false, message: 'unused' })
+    basic: async () => ({ ok: true, reading: { metrics: metrics({ at: clock.now(), cpu: 1, disks: [], net: null }), cores: 8 } })
   }
 
   const engine = new Engine(deps)
   await engine.start()
 
-  // 1. Orca SSH host ID mapping & paired sshTargetId auto-binding
-  const wsHost = engine.hosts.get('ssh:ssh-opaque-42')
-  assert.equal(wsHost?.view.name, 'dev-server-42', 'resolves opaque ssh:<id> display name from orcaDisco.sshHosts')
-  assert.equal(wsHost?.view.sshHost, 'dev-server-42', 'resolves opaque ssh:<id> destination from orcaDisco.sshHosts')
-  const pairedHost = engine.hosts.get('runtime:env-ubuntu')
-  assert.equal(pairedHost?.view.sshHost, 'ubuntu-lab-ssh', 'auto-binds paired server via orcadDeployment.sshTargetId')
-  assert.equal(pairedHost?.transport, 'remote', 'paired server automatically upgrades from basic to SSH')
+  assert.equal(engine.hosts.has('ssh:ssh-opaque-42'), false)
+  assert.equal(engine.hosts.get('runtime:env-ubuntu')?.transport, 'basic')
+  assert.equal(remoteStarts.length, 0)
 
   // 2. Slim persistPrefs: changing display.chartWindow writes 0 settingsSet calls
   settingsCalls.length = 0
@@ -638,7 +635,7 @@ test('Engine: priority queue dequeues tracked/stage before online and offline re
     id: `w${i}`,
     name: `ws-${i}`,
     branch: 'main',
-    hostId: `ssh:h${i}`,
+    hostId: `wsl:h${i}`,
     status: { state: 'active', terminalCount: 1 }
   }))
 
@@ -665,9 +662,9 @@ test('Engine: priority queue dequeues tracked/stage before online and offline re
     statusBarUpdate: async () => true,
     post: () => {},
     local: async () => fakeLocal,
-    wslDistros: async () => [],
+    wslDistros: async () => workspaces.map((_, i) => 'h' + i),
     remote: (t) => {
-      const dest = t.kind === 'ssh' ? t.dest : t.distro
+      const dest = t.distro
       return new RemoteCollector({
         measureRtt: true,
         async exec(): Promise<ExecResult> {
@@ -706,7 +703,7 @@ test('Engine: priority queue dequeues tracked/stage before online and offline re
 
   // Mark h0..h3 offline so they are low priority, keep h9 tracked/focused!
   for (let i = 0; i < 4; i++) {
-    const hs = engine.hosts.get(`ssh:h${i}`)!
+    const hs = engine.hosts.get(`wsl:h${i}`)!
     hs.view.status = 'offline'
     hs.failures = 3
   }
@@ -815,4 +812,20 @@ test('GPU thermal dormancy: honest power-gated state without fake temps & remote
   assert.equal(r2.metrics.gpu?.kind, 'nvidia')
   assert.equal(r2.metrics.gpu?.paused, true)
   assert.equal(r2.metrics.gpu?.name, 'RTX 4070 Laptop GPU')
+})
+
+test('remote Windows process deltas use the remote core count', async (t) => {
+  let cpu = 0
+  const exec = (stdout: string, code = 0) => ({ code, stdout, stderr: '', timedOut: false, ms: 20, missing: false })
+  const collector = new RemoteCollector({
+    exec: async () => exec('', 1),
+    execPowerShell: async (cmd) => exec(JSON.stringify(cmd.startsWith('Get-Process')
+      ? { Id: 42, ProcessName: 'node', CPU: ++cpu }
+      : { memTotal: 4096, memFree: 2048, cores: 8, cpu: 21, osVer: '10.0.22631' })),
+    close: async () => {}
+  })
+  t.mock.method(Date, 'now', () => cpu * 1000)
+  assert.ok((await collector.sample(100)).ok)
+  assert.equal((await collector.procs())[0].cpu, 0)
+  assert.equal((await collector.procs())[0].cpu, 12.5)
 })

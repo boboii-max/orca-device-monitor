@@ -77,7 +77,7 @@ export function parseNvidiaSmi(text: string): GpuInfo | null {
 const baseName = (p: string) => p.replace(/^.*[/\\]/, '')
 
 /**
- * `ps -eo pid=,pcpu=,rss=,args=` (GNU, macOS) — RSS in KiB. Kernel threads keep their bracketed
+ * `ps -eo pid=,pcpu=,rss=,comm=` (GNU, macOS) — RSS in KiB. Kernel threads keep their bracketed
  * name. Sorted by CPU, at most `limit` rows.
  */
 export function parsePs(text: string, limit = 30): ProcRow[] {
@@ -85,9 +85,8 @@ export function parsePs(text: string, limit = 30): ProcRow[] {
   for (const line of text.split('\n')) {
     const m = /^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(.+)$/.exec(line)
     if (!m) continue
-    const cmd = m[4].trim()
-    const first = cmd.startsWith('[') ? cmd : cmd.split(/\s+/)[0]
-    out.push({ pid: Number(m[1]), cpu: Number(m[2]), rssMiB: Math.round(Number(m[3]) / 1024), name: baseName(first) || cmd, cmd })
+    const name = baseName(m[4].trim().split(/\s+/)[0])
+    out.push({ pid: Number(m[1]), cpu: Number(m[2]), rssMiB: Math.round(Number(m[3]) / 1024), name, cmd: name })
   }
   return out.sort((a, b) => b.cpu - a.cpu).slice(0, limit)
 }
@@ -99,12 +98,13 @@ export function parseBusyboxTop(text: string, limit = 30): ProcRow[] {
   if (hi < 0) return []
   const cols = lines[hi].trim().split(/\s+/)
   const ci = cols.indexOf('%CPU'), pi = cols.indexOf('PID'), cmdi = cols.indexOf('COMMAND')
+  if (cmdi < 0 || ci < 0 || pi < 0) return []
   const out: ProcRow[] = []
   for (const line of lines.slice(hi + 1)) {
     const f = line.trim().split(/\s+/)
     if (f.length <= cmdi || !/^\d+$/.test(f[pi])) continue
-    const cmd = f.slice(cmdi).join(' ')
-    out.push({ pid: Number(f[pi]), cpu: Number(f[ci].replace('%', '')) || 0, rssMiB: Number.NaN, name: baseName(cmd.split(/\s+/)[0]), cmd })
+    const name = baseName(f[cmdi])
+    out.push({ pid: Number(f[pi]), cpu: Number(f[ci].replace('%', '')) || 0, rssMiB: Number.NaN, name, cmd: name })
   }
   return out.sort((a, b) => b.cpu - a.cpu).slice(0, limit)
 }

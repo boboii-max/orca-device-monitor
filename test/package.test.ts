@@ -29,23 +29,25 @@ function files(dir: string, out: string[] = []): string[] {
   return out
 }
 
-test('manifest: Vitals branding, panel, two settings, one right-aligned status bar item, minimal capabilities', () => {
+test('manifest: Monitor branding, panel, two settings, six right-aligned status bar slots, minimal capabilities', () => {
   assert.equal(manifest.id, 'device-monitor')
-  assert.equal(manifest.name, 'Vitals')
+  assert.equal(manifest.name, 'Monitor')
   assert.equal(manifest.version, '0.1.4')
   assert.equal(JSON.parse(read('package.json')).version, manifest.version)
   const lock = JSON.parse(read('package-lock.json'))
   assert.equal(lock.version, manifest.version)
   assert.equal(lock.packages[''].version, manifest.version)
   const [p] = manifest.contributes.panels
-  assert.deepEqual([p.title, p.ui, p.whenHidden, p.entry], ['Vitals', 'html', 'close', 'dist/panel.html'])
-  assert.ok(manifest.contributes.commands.every((c: { title: string }) => c.title.startsWith('Vitals: ')))
+  assert.deepEqual([p.title, p.ui, p.whenHidden, p.entry], ['Monitor', 'html', 'close', 'dist/panel.html'])
+  assert.ok(manifest.contributes.commands.every((c: { title: string }) => c.title.startsWith('Monitor: ')))
   assert.deepEqual(manifest.contributes.settings.map((s: { key: string }) => s.key), ['powerProfile', 'statusBarEnabled'])
   const items = manifest.contributes.statusBarItems
-  assert.equal(items.length, 1)
+  assert.equal(items.length, 6)
+  assert.equal(new Set(items.map((i: { command: string }) => i.command)).size, 6)
+  assert.ok(manifest.contributes.commands.some((c: { id: string }) => c.id === 'devmon.toggleHud'))
   assert.equal(items[0].id, 'devmon-summary')
-  assert.equal(items[0].text, 'Vitals')
-  assert.equal(items[0].tooltip, 'Vitals')
+  assert.equal(items[0].text, 'Monitor')
+  assert.equal(items[0].tooltip, 'Monitor')
   assert.equal(items[0].alignment, 'right')
   assert.equal(items[0].command, 'devmon.statusBarClick')
   const caps = manifest.capabilities.map((c: { kind: string }) => c.kind).sort()

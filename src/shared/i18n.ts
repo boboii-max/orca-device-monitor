@@ -21,10 +21,10 @@ export const powerWord = (L: Tr, s: PowerSource): string => ({ ac: L('插电', '
 export const secStr = (L: Tr, s: number | null): string => (s == null ? L('暂停', 'paused') : `${s}s`)
 
 export const kindLabel = (L: Tr, k: HostKind): string =>
-  k === 'local' ? L('本机', 'Local') : k === 'wsl' ? 'WSL2' : k === 'paired' ? L('配对服务器', 'Paired') : 'SSH'
+  k === 'local' ? L('本机', 'Local') : k === 'wsl' ? 'WSL2' : L('配对设备', 'Paired')
 
 export const statusWord = (L: Tr, st: HostStatus): string =>
-  ({ full: L('在线', 'online'), basic: L('基础模式', 'basic'), offline: L('离线', 'offline'), auth: L('鉴权失败', 'auth failed'), probing: L('探测中', 'probing') })[st]
+  ({ full: L('在线', 'online'), basic: L('在线', 'online'), offline: L('离线', 'offline'), auth: L('鉴权失败', 'auth failed'), probing: L('探测中', 'probing') })[st]
 
 export const agentWord = (L: Tr, st: AgentState): string =>
   ({ working: L('运行中', 'working'), waiting: L('待确认', 'waiting'), blocked: L('待确认', 'blocked'), done: L('已完成', 'done') })[st]

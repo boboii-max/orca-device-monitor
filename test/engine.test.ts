@@ -1,5 +1,5 @@
 // The engine's scheduler, multi-source discovery, prefs v2 migration, protocol and lifecycle on
-// a manual clock: discovery, large-fleet budget (≤ 4 SSH sessions, staggered, one command per
+// a manual clock: discovery, large-fleet budget (≤ 4 remote sessions, staggered, one command per
 // host per tick), panel open/close, sleep detection, Live mode's 5-min return, failures and status bar.
 
 import { test } from 'node:test'
@@ -17,9 +17,8 @@ import { LinuxLocal } from '../src/worker/collectors/local-linux.ts'
 import { NvidiaGate } from '../src/worker/collectors/nvidia.ts'
 import { liveChildren, run, type ExecResult } from '../src/worker/exec.ts'
 import type { OrcaCliDiscovery } from '../src/worker/orca-cli.ts'
-import { sshTimingTitle } from '../src/panel/render.ts'
-import { S as panelState } from '../src/panel/state.ts'
-import type { HostView, PowerSource, Snapshot, SnapshotDelta } from '../src/shared/types.ts'
+import type { PowerSource, Snapshot, SnapshotDelta } from '../src/shared/types.ts'
+import { STATUS_ITEM_IDS } from '../src/shared/statusbar.ts'
 import { metrics } from './helpers.ts'
 
 // ---------------------------------------------------------------------------------------------
@@ -192,8 +191,8 @@ async function world(
     onSettingsSet?: (engine: Engine, key: string, value: unknown) => void
     statusBar?: boolean
     wslDistros?: string[]
+    monitor?: Deps['monitor']
     orcaDiscovery?: OrcaCliDiscovery
-    sshConfigAliases?: string[]
     readOrcaFocus?: () => Promise<string | null>
   } = {}
 ): Promise<World> {
@@ -235,16 +234,16 @@ async function world(
     },
     post: (event, payload) => void w.posts.push({ event, payload: payload as SnapshotDelta, at: clock.t }),
     local: async () => local,
-    wslDistros: async () => o.wslDistros ?? [],
+    wslDistros: async () => o.wslDistros ?? [...new Set((o.workspaces ?? []).flatMap((w) => w.hostId?.startsWith('wsl:') ? [w.hostId.slice(4)] : []))],
     orcaDiscovery: async () => o.orcaDiscovery ?? { localName: null, environments: [], sshHosts: [] },
-    sshConfigAliases: async () => o.sshConfigAliases ?? [],
     ...(o.readOrcaFocus ? { readOrcaFocus: o.readOrcaFocus } : {}),
     remote: (target) => {
-      const name = target.kind === 'ssh' ? target.dest : target.distro
+      const name = target.distro
       const t = new FakeTransport(name, clock)
       transports.set(name, t)
       return new RemoteCollector(t)
     },
+    monitor: o.monitor,
     basic: async () => ({ ok: true, ms: 42, reading: { cores: 32, metrics: metrics({ cpu: null, at: clock.t, load: [7, 7, 7], temps: [], disks: [] }) } })
   }
   w.engine = new Engine(deps)
@@ -252,7 +251,7 @@ async function world(
   return w
 }
 
-const fleetWorkspaces = (n: number) => Array.from({ length: n }, (_, i) => ws(`w${i}`, `ssh:node-${String(i).padStart(2, '0')}`))
+const fleetWorkspaces = (n: number) => Array.from({ length: n }, (_, i) => ws(`w${i}`, `wsl:node-${String(i).padStart(2, '0')}`))
 
 function resetCounters(): void {
   FakeTransport.running = 0
@@ -262,32 +261,29 @@ function resetCounters(): void {
 
 // ---------------------------------------------------------------------------------------------
 
-test('multi-source discovery: friendly local name, paired Ubuntu dedupe, ~/.ssh/config sole sshCandidates source', async () => {
+test('discovery keeps only the friendly local name and deduplicated paired environments', async () => {
   resetCounters()
   const w = await world({
     workspaces: [
       ws('a', null, 'active'),
       ws('b', 'runtime:env-uuid-ubuntu'),
       ws('c', 'runtime:Ubuntu'),
-      ws('d', 'ssh:prod')
+      ws('d', 'ssh:legacy')
     ],
     orcaDiscovery: {
       localName: 'MacPro',
       environments: [{ id: 'env-uuid-ubuntu', name: 'Ubuntu' }],
       sshHosts: [{ id: 'ssh-1739991234567-k4m9x2', name: 'extra-box' }]
     },
-    sshConfigAliases: ['ubuntu', 'lab-server', 'github.com']
   })
   w.engine.panelEnter('p1')
   await w.clock.advance(3000)
   const s = w.engine.snapshot()
-  // Only local + paired Ubuntu (deduped!) + workspace ssh:prod — NOT unbound ~/.ssh/config entries
   assert.deepEqual(
     s.hosts.map((h) => [h.id, h.kind, h.name]),
     [
       ['local', 'local', 'MacPro'],
       ['runtime:env-uuid-ubuntu', 'paired', 'Ubuntu'],
-      ['ssh:prod', 'ssh', 'prod']
     ]
   )
   // Friendly local name survives local sample hostname ('umac')
@@ -298,34 +294,20 @@ test('multi-source discovery: friendly local name, paired Ubuntu dedupe, ~/.ssh/
   assert.equal(ubuntu.status, 'basic')
   assert.equal(ubuntu.metrics?.rttMs, 42, 'RTT captured from basic-mode Orca CLI duration')
   assert.equal(ubuntu.metrics?.cpu, null)
-  // ~/.ssh/config is the sole source of sshCandidates; opaque Orca SSH target IDs never enter sshCandidates
-  assert.deepEqual(s.sshCandidates, ['ubuntu', 'lab-server'])
-  assert.equal(s.sshCandidates.includes('ssh-1739991234567-k4m9x2'), false)
-  assert.equal(s.sshCandidates.includes('extra-box'), false)
-
-  // Binding SSH override upgrades paired Ubuntu immediately to full SSH telemetry
-  const expectedSshTransport = process.platform === 'win32' ? 'ssh-direct' : 'ssh-controlmaster'
+  assert.ok(!('sshCandidates' in s))
   assert.equal(ubuntu.caps.transport, 'orca-basic')
-  await w.engine.setPref('hosts.overrides', { 'runtime:env-uuid-ubuntu': { sshHost: 'ubuntu' } })
-  await w.clock.advance(3000)
-  const upgraded = w.engine.snapshot().hosts.find((h) => h.id === 'runtime:env-uuid-ubuntu')!
-  assert.equal(upgraded.status, 'full')
-  assert.equal(upgraded.sshHost, 'ubuntu')
-  assert.equal(upgraded.caps.transport, expectedSshTransport)
-  assert.ok(w.transports.has('ubuntu'))
+  assert.equal(w.transports.size, 0)
   await w.engine.stop()
 })
 
-test('paired host caps.transport transitions between orca-basic and ssh across bind, testHost and revert to basic', async () => {
+test('paired hosts ignore legacy binding changes and custom destinations', async () => {
   resetCounters()
-  const expectedSshTransport = process.platform === 'win32' ? 'ssh-direct' : 'ssh-controlmaster'
   const w = await world({
     orcaDiscovery: {
       localName: 'MacPro',
       environments: [{ id: 'env-paired-01', name: 'Ubuntu' }],
       sshHosts: []
     },
-    sshConfigAliases: ['ubuntu']
   })
   w.engine.panelEnter('p1')
   await w.clock.advance(3000)
@@ -336,31 +318,14 @@ test('paired host caps.transport transitions between orca-basic and ssh across b
   assert.equal(initial.status, 'basic')
   assert.equal(initial.caps.transport, 'orca-basic')
 
-  // Bind SSH alias -> upgrades to full with SSH transport
   await w.engine.setPref('hosts.overrides', { 'runtime:env-paired-01': { sshHost: 'ubuntu' } })
+  await w.engine.setPref('hosts.customSshHosts', [{ id: 'custom:legacy', alias: 'legacy', sshHost: 'ubuntu' }])
   await w.clock.advance(3000)
-  const bound = w.engine.snapshot().hosts.find((h) => h.id === 'runtime:env-paired-01')!
-  assert.equal(bound.status, 'full')
-  assert.equal(bound.sshHost, 'ubuntu')
-  assert.equal(bound.caps.transport, expectedSshTransport)
-
-  // Explicit testHost preserves SSH transport
-  const testPromise = w.engine.testHost('runtime:env-paired-01')
-  await w.clock.advance(2000)
-  const res = await testPromise
-  assert.equal(res.ok, true)
-  const tested = w.engine.snapshot().hosts.find((h) => h.id === 'runtime:env-paired-01')!
-  assert.equal(tested.status, 'full')
-  assert.equal(tested.caps.transport, expectedSshTransport)
-
-  // Revert to basic mode (clear sshHost override) -> restores orca-basic
-  await w.engine.setPref('hosts.overrides', {})
-  await w.clock.advance(3000)
-  const reverted = w.engine.snapshot().hosts.find((h) => h.id === 'runtime:env-paired-01')!
-  assert.equal(reverted.status, 'basic')
-  assert.equal(reverted.sshHost, null)
-  assert.equal(reverted.caps.transport, 'orca-basic')
-
+  const state = w.engine.snapshot()
+  assert.equal(state.hosts.length, 2)
+  assert.equal(state.hosts[1].caps.transport, 'orca-basic')
+  assert.equal(w.transports.size, 0)
+  assert.doesNotMatch(JSON.stringify(state.prefs), /sshHost|customSshHosts/)
   await w.engine.stop()
 })
 
@@ -402,7 +367,7 @@ test('startup migration: legacy devmon.prefs.v5, v4, v3, v2 and v1 migrate clean
   assert.equal(w5.engine.prefs.statusBar.fields.gpu, true)
   assert.equal(w5.engine.prefs.display.tempUnit, 'F')
   assert.equal(w5.engine.prefs.display.chartWindow, '6h')
-  assert.deepEqual(w5.engine.prefs.hosts.overrides, { local: { alias: 'My MacPro' }, 'runtime:env-ubuntu': { sshHost: 'ubuntu' } })
+  assert.deepEqual(w5.engine.prefs.hosts.overrides, { local: { alias: 'My MacPro' } })
   assert.deepEqual(w5.storage.get('devmon.prefs.v6'), w5.engine.prefs, 'migrated v5 prefs persisted under devmon.prefs.v6')
   assert.equal(w5.settings.get('powerProfile'), 'eco')
   assert.equal(w5.settings.get('statusBarEnabled'), true)
@@ -444,8 +409,8 @@ test('startup migration: legacy devmon.prefs.v5, v4, v3, v2 and v1 migrate clean
   assert.equal(w4.engine.prefs.statusBar.pinnedHostId, 'local')
   assert.equal(w4.engine.prefs.display.tempUnit, 'F')
   assert.deepEqual(w4.engine.prefs.hosts.pinnedIds, ['custom:mybox'])
-  assert.deepEqual(w4.engine.prefs.hosts.overrides, { local: { alias: 'My MacPro' }, 'runtime:env-ubuntu': { sshHost: 'ubuntu' } })
-  assert.equal(w4.engine.prefs.hosts.customSshHosts.length, 1)
+  assert.deepEqual(w4.engine.prefs.hosts.overrides, { local: { alias: 'My MacPro' } })
+  assert.ok(!('customSshHosts' in w4.engine.prefs.hosts))
   assert.deepEqual(w4.storage.get('devmon.prefs.v6'), w4.engine.prefs, 'migrated prefs persisted under devmon.prefs.v6')
   assert.equal(w4.settings.get('powerProfile'), 'smart')
   assert.equal(w4.settings.get('statusBarEnabled'), true)
@@ -460,7 +425,7 @@ test('startup migration: legacy devmon.prefs.v5, v4, v3, v2 and v1 migrate clean
   assert.equal(w3.engine.prefs.power.profile, 'smart')
   assert.equal(w3.engine.prefs.statusBar.fields.temp, false)
   assert.equal(w3.engine.prefs.display.tempUnit, 'F')
-  assert.deepEqual(w3.engine.prefs.hosts.overrides, { local: { alias: 'My MacPro' }, 'runtime:env-ubuntu': { sshHost: 'ubuntu' } })
+  assert.deepEqual(w3.engine.prefs.hosts.overrides, { local: { alias: 'My MacPro' } })
   await w3.engine.stop()
 
   // Legacy v2 fallback when v6, v5, v4 and v3 are absent
@@ -492,7 +457,7 @@ test('startup migration: legacy devmon.prefs.v5, v4, v3, v2 and v1 migrate clean
   await ro.engine.stop()
 })
 
-test('paired runtime overrides fall back to legacy runtime:<envName> for both alias and SSH binding', async () => {
+test('paired runtime overrides fall back to legacy runtime:<envName> for display name only', async () => {
   resetCounters()
   const w = await world({
     storage: {
@@ -515,9 +480,8 @@ test('paired runtime overrides fall back to legacy runtime:<envName> for both al
   const snap = w.engine.snapshot()
   const ubuntu = snap.hosts.find((h) => h.id === 'runtime:env-uuid-ubuntu')!
   assert.equal(w.engine.aliasOf(ubuntu), 'Ubuntu Lab', 'aliasOf falls back to runtime:<envName>')
-  assert.equal(ubuntu.status, 'full', 'bindTransport upgrades paired host via runtime:<envName> sshHost')
-  assert.equal(ubuntu.sshHost, 'ubuntu-ssh')
-  assert.ok(w.transports.has('ubuntu-ssh'))
+  assert.equal(ubuntu.status, 'basic')
+  assert.equal(w.transports.size, 0)
   await w.engine.stop()
 })
 
@@ -553,23 +517,23 @@ test('canonicalHostId decodes percent-encoded runtime names safely without throw
   await w.engine.stop()
 })
 
-test('discovery: this machine, SSH hosts of workspaces and paired servers in basic mode', async () => {
+test('discovery: this machine, running WSL distributions and paired servers in basic mode', async () => {
   resetCounters()
-  const w = await world({ workspaces: [ws('a', null, 'active'), ws('b', 'ssh:prod'), ws('c', 'runtime:gpu-box'), ws('d', 'ssh:prod')] })
-  assert.equal(w.engine.snapshot().hosts.find((h) => h.id === 'ssh:prod')?.status, 'probing', 'remote hosts wait for the panel')
+  const w = await world({ workspaces: [ws('a', null, 'active'), ws('b', 'wsl:prod'), ws('c', 'runtime:gpu-box'), ws('d', 'wsl:prod')] })
+  assert.equal(w.engine.snapshot().hosts.find((h) => h.id === 'wsl:prod')?.status, 'probing', 'remote hosts wait for the panel')
   w.engine.panelEnter('p1')
   await w.clock.advance(3000)
   const s = w.engine.snapshot()
-  assert.deepEqual(s.hosts.map((h) => [h.id, h.kind]), [['local', 'local'], ['ssh:prod', 'ssh'], ['runtime:gpu-box', 'paired']])
-  const prod = s.hosts.find((h) => h.id === 'ssh:prod')!
+  assert.deepEqual(s.hosts.map((h) => [h.id, h.kind]), [['local', 'local'], ['wsl:prod', 'wsl'], ['runtime:gpu-box', 'paired']])
+  const prod = s.hosts.find((h) => h.id === 'wsl:prod')!
   assert.equal(prod.status, 'full')
-  assert.equal(prod.sshHost, 'prod', 'an ssh: host binds to its alias')
+  assert.equal(prod.kind, 'wsl')
   assert.equal(prod.metrics?.rttMs, 400, 'RTT estimated from single combined SSH command')
   assert.equal(w.transports.get('prod')!.execs, 1, 'strictly one transport invocation per host per tick')
   assert.equal(prod.workspaces.length, 2)
   const gpu = s.hosts.find((h) => h.id === 'runtime:gpu-box')!
   assert.equal(gpu.status, 'basic')
-  assert.equal(gpu.metrics?.cpu, null, 'basic mode has no CPU number')
+  assert.equal(gpu.metrics?.cpu, null, 'basic mode with missing diagnostics has no CPU number')
   assert.equal(s.hosts[0].agents.length, 1, 'agents of the active local workspace')
   assert.equal(s.version, '0.1.4')
   assert.equal(s.repository, 'https://github.com/uiuing/orca-device-monitor')
@@ -577,7 +541,7 @@ test('discovery: this machine, SSH hosts of workspaces and paired servers in bas
   assert.equal(w.clock.timers.size, 0, 'stop clears every timer')
 })
 
-test('large fleet: at most 4 SSH sessions, 150 ms apart, one command per host per tick', async () => {
+test('large fleet: at most 4 remote sessions, 150 ms apart, one command per host per tick', async () => {
   resetCounters()
   const w = await world({ workspaces: fleetWorkspaces(32) })
   w.engine.panelEnter('p1')
@@ -596,12 +560,12 @@ test('large fleet: local 15s, rail hosts 30s, off-rail 60s, overview view 30s', 
   resetCounters()
   const w = await world({ workspaces: fleetWorkspaces(32) })
   w.engine.panelEnter('p1')
-  w.engine.setUi({ stageId: 'local', view: 'detail', railIds: ['local', 'ssh:node-00', 'ssh:node-01', 'ssh:node-02'], width: 360 })
+  w.engine.setUi({ stageId: 'local', view: 'detail', railIds: ['local', 'wsl:node-00', 'wsl:node-01', 'wsl:node-02'], width: 360 })
   await w.clock.advance(20_000)
   const per = (id: string) => w.engine.snapshot().hosts.find((h) => h.id === id)!.period
   assert.equal(per('local'), 15)
-  assert.equal(per('ssh:node-01'), 30)
-  assert.equal(per('ssh:node-20'), 60)
+  assert.equal(per('wsl:node-01'), 30)
+  assert.equal(per('wsl:node-20'), 60)
   const ledger = w.engine.snapshot().ledger
   assert.deepEqual(
     ledger.filter((r) => r.key === 'rail' || r.key === 'rest').map((r) => [r.key, r.n, r.period]),
@@ -614,7 +578,7 @@ test('large fleet: local 15s, rail hosts 30s, off-rail 60s, overview view 30s', 
   assert.ok(ran('node-20') >= 1 && ran('node-20') <= 3, `off rail ${ran('node-20')}`)
   w.engine.setUi({ view: 'overview' })
   await w.clock.advance(1000)
-  assert.equal(per('ssh:node-20'), 30)
+  assert.equal(per('wsl:node-20'), 30)
   await w.engine.stop()
 })
 
@@ -632,10 +596,10 @@ test('panel closed: remote polling stops unless auto-hottest needs it, then ≥ 
   const n0 = execs()
   await w.clock.advance(300_000)
   assert.equal(execs(), n0, 'no remote samples with the panel closed and nothing watching')
-  assert.equal(w.engine.snapshot().hosts.find((h) => h.id === 'ssh:node-05')!.period, null)
+  assert.equal(w.engine.snapshot().hosts.find((h) => h.id === 'wsl:node-05')!.period, null)
   await w.engine.setPref('statusBar.trackMode', 'auto-hottest')
   await w.clock.advance(1000)
-  assert.equal(w.engine.snapshot().hosts.find((h) => h.id === 'ssh:node-05')!.period, 60)
+  assert.equal(w.engine.snapshot().hosts.find((h) => h.id === 'wsl:node-05')!.period, 60)
   await w.engine.stop()
 })
 
@@ -675,7 +639,7 @@ test('Live 5s: returns to Standard 15s 2 minutes after the panel closes, with a 
   assert.equal(w.engine.prefs.power.profile, 'smart')
   assert.equal(w.engine.notice?.reason, 'panelClosed')
   assert.equal(w.notes.length, 1)
-  assert.equal(w.notes[0].title, 'Vitals')
+  assert.equal(w.notes[0].title, 'Monitor')
   assert.match(w.notes[0].body, /实时 5s 已自动回落到标准 15s|Live 5s reverted to Standard 15s/)
   assert.equal(w.settings.get('powerProfile'), 'smart')
   assert.equal((w.storage.get('devmon.prefs.v6') as { power: { profile: string } }).power.profile, 'smart')
@@ -702,7 +666,7 @@ test('Live 5s: unplugging or the fixed 5-minute time limit returns to Standard 1
 
 test('failures: offline after three misses with backoff; auth failures stop until a manual retry', async () => {
   resetCounters()
-  const w = await world({ workspaces: [ws('a', 'ssh:edge'), ws('b', 'ssh:dev')] })
+  const w = await world({ workspaces: [ws('a', 'wsl:edge'), ws('b', 'wsl:dev')] })
   w.engine.panelEnter('p1')
   await w.clock.advance(3000)
   const edge = w.transports.get('edge')!
@@ -711,21 +675,21 @@ test('failures: offline after three misses with backoff; auth failures stop unti
   dev.fail = 'auth'
   await w.clock.advance(120_000)
   const view = (id: string) => w.engine.snapshot().hosts.find((h) => h.id === id)!
-  assert.equal(view('ssh:edge').status, 'offline')
-  assert.match(view('ssh:edge').error ?? '', /Connection refused/)
-  assert.equal(view('ssh:edge').metrics, null)
-  assert.ok(view('ssh:edge').retryInSec != null)
-  assert.equal(view('ssh:dev').status, 'auth')
+  assert.equal(view('wsl:edge').status, 'offline')
+  assert.match(view('wsl:edge').error ?? '', /Connection refused/)
+  assert.equal(view('wsl:edge').metrics, null)
+  assert.ok(view('wsl:edge').retryInSec != null)
+  assert.equal(view('wsl:dev').status, 'auth')
   const devExecs = dev.execs
   await w.clock.advance(10 * 60_000)
   assert.equal(dev.execs, devExecs, 'no retries against a host that rejects the key')
   const edgeExecs = edge.execs
   assert.ok(edgeExecs < 25, `offline retries back off (${edgeExecs})`)
   dev.fail = null
-  w.engine.sampleNow(['ssh:dev'])
-  assert.equal(view('ssh:dev').status, 'probing', 'a manual retry shows as probing')
+  w.engine.sampleNow(['wsl:dev'])
+  assert.equal(view('wsl:dev').status, 'probing', 'a manual retry shows as probing')
   await w.clock.advance(2000)
-  assert.equal(view('ssh:dev').status, 'full')
+  assert.equal(view('wsl:dev').status, 'full')
   await w.engine.stop()
 })
 
@@ -741,7 +705,7 @@ test('AlertGate: two critical samples in a row, then ten minutes of cooldown', (
 })
 
 test('protocol: hello snapshot then coalesced deltas, at most one per second', async () => {
-  const w = await world({ workspaces: [ws('a', 'ssh:prod')] })
+  const w = await world({ workspaces: [ws('a', 'wsl:prod')] })
   w.engine.panelEnter('p1')
   const snap: Snapshot = w.engine.snapshot()
   assert.equal(snap.panelOpen, true)
@@ -775,8 +739,8 @@ test('status bar: single right-aligned item, unchanged updates skipped, Web clie
   const w = await world()
   await w.clock.advance(4000)
   const ids = new Set(w.sb.map((s) => s.id))
-  assert.deepEqual([...ids], ['devmon-summary'])
-  assert.ok(w.sb.every((s) => s.id === 'devmon-summary'))
+  assert.deepEqual([...ids], STATUS_ITEM_IDS)
+  assert.ok(w.sb.filter((s) => s.visible).every((s) => s.id === 'devmon-summary'))
   await w.engine.setPref('statusBar.enabled', false)
   await w.clock.advance(1000)
   assert.equal(w.sb.at(-1)?.visible, false)
@@ -792,15 +756,15 @@ test('status bar: single right-aligned item, unchanged updates skipped, Web clie
 
 test('status bar click: always toggles sidebar and hands tracked device to panel', async () => {
   resetCounters()
-  const w = await world({ workspaces: [ws('a', 'ssh:prod'), ws('b', 'ssh:db')] })
+  const w = await world({ workspaces: [ws('a', 'wsl:prod'), ws('b', 'wsl:db')] })
   w.engine.panelEnter('p1')
   await w.clock.advance(4000)
   w.engine.panelLeave('p1')
   await w.clock.advance(3000)
   await w.engine.setPref('statusBar.trackMode', 'pin-device')
-  await w.engine.setPref('statusBar.pinnedHostId', 'ssh:prod')
+  await w.engine.setPref('statusBar.pinnedHostId', 'wsl:prod')
   assert.equal(await w.engine.statusBarClick(), 'toggle')
-  assert.equal(w.engine.snapshot().stageId, 'ssh:prod', 'the panel opens on the tracked device')
+  assert.equal(w.engine.snapshot().stageId, 'wsl:prod', 'the panel opens on the tracked device')
   await w.engine.stop()
 })
 
@@ -861,9 +825,10 @@ test('SSH ControlPath stays under 80 bytes with 0700 private dir, parallel stop 
   const dir = createControlDir(longRuntime)
   try {
     const t = new SshTransport('user@production-cluster-node-with-very-long-hostname.example.com', true, dir)
-    assert.ok(Buffer.byteLength(t.controlPath) < CONTROL_PATH_MAX_BYTES, `controlPath too long: ${t.controlPath}`)
+    if (process.platform === 'win32') assert.equal(new SshTransport('prod-a').controlPath, '', 'Windows uses direct SSH')
+    else assert.ok(Buffer.byteLength(t.controlPath) < CONTROL_PATH_MAX_BYTES, `controlPath too long: ${t.controlPath}`)
     const mode = statSync(dirname(t.controlPath)).mode & 0o777
-    assert.equal(mode, 0o700)
+    if (process.platform !== 'win32') assert.equal(mode, 0o700)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -873,8 +838,8 @@ test('SSH ControlPath stays under 80 bytes with 0700 private dir, parallel stop 
   const sock = new SshTransport('prod-a', true)
   const sessionDir = dirname(sock.controlPath)
   assert.ok(existsSync(sessionDir))
-  assert.equal(statSync(sessionDir).mode & 0o777, 0o700)
-  assert.ok(Buffer.byteLength(sock.controlPath) < CONTROL_PATH_MAX_BYTES)
+  if (process.platform !== 'win32') assert.equal(statSync(sessionDir).mode & 0o777, 0o700)
+  if (process.platform !== 'win32') assert.ok(Buffer.byteLength(sock.controlPath) < CONTROL_PATH_MAX_BYTES)
   for (const t of w.transports.values()) t.closeDelayMs = 150
   const t0 = Date.now()
   await w.engine.stop()
@@ -886,11 +851,11 @@ test('SSH ControlPath stays under 80 bytes with 0700 private dir, parallel stop 
 
 test('closed-panel remote tracking still detects battery unplug and reverts Live mode', async () => {
   resetCounters()
-  const w = await world({ workspaces: [ws('a', 'ssh:prod')] })
+  const w = await world({ workspaces: [ws('a', 'wsl:prod')] })
   w.engine.panelEnter('p1')
   await w.clock.advance(3000)
   await w.engine.setPref('statusBar.trackMode', 'pin-device')
-  await w.engine.setPref('statusBar.pinnedHostId', 'ssh:prod')
+  await w.engine.setPref('statusBar.pinnedHostId', 'wsl:prod')
   await w.engine.setPref('power.profile', 'realtime')
   w.engine.panelBye('p1')
   assert.equal(w.engine.panelOpen, false)
@@ -1007,9 +972,9 @@ test('dgpuOnce clicked during an in-flight local sample is not lost', async () =
 
 test('follow-agent falls back to host with active agent when no workspace is focused', async () => {
   resetCounters()
-  const w = await world({ workspaces: [ws('a', 'ssh:prod', 'working'), ws('b', 'ssh:idle', 'inactive')] })
-  assert.equal(w.engine.focusId, 'ssh:prod')
-  assert.equal(w.engine.trackedId, 'ssh:prod')
+  const w = await world({ workspaces: [ws('a', 'wsl:prod', 'working'), ws('b', 'wsl:idle', 'inactive')] })
+  assert.equal(w.engine.focusId, 'wsl:prod')
+  assert.equal(w.engine.trackedId, 'wsl:prod')
   await w.engine.stop()
 })
 
@@ -1017,7 +982,7 @@ test('official Orca focus overrides local workspace and active agents, and updat
   resetCounters()
   let currentFocus: string | null = 'runtime:env-uuid-ubuntu'
   const w = await world({
-    workspaces: [ws('a', 'ssh:prod', 'working')],
+    workspaces: [ws('a', 'wsl:prod', 'working')],
     orcaDiscovery: {
       localName: 'MacPro',
       environments: [{ id: 'env-uuid-ubuntu', name: 'Ubuntu' }],
@@ -1027,22 +992,20 @@ test('official Orca focus overrides local workspace and active agents, and updat
   })
   assert.equal(w.engine.focusId, 'runtime:env-uuid-ubuntu', 'official profile-state.db focus takes priority')
   assert.equal(w.engine.trackedId, 'runtime:env-uuid-ubuntu')
-  currentFocus = 'ssh:prod'
+  currentFocus = 'wsl:prod'
   await w.clock.advance(5500)
-  assert.equal(w.engine.focusId, 'ssh:prod', '5s mtime-cached focus check updates focusId')
-  assert.equal(w.engine.trackedId, 'ssh:prod')
+  assert.equal(w.engine.focusId, 'wsl:prod', '5s mtime-cached focus check updates focusId')
+  assert.equal(w.engine.trackedId, 'wsl:prod')
   await w.engine.stop()
 })
 
-test('remote concurrency cap covers testHost and remote collectDiag; aborted exec does not spawn', async () => {
+test('remote concurrency cap covers manual refresh and remote collectDiag; aborted exec does not spawn', async () => {
   resetCounters()
   const w = await world({ workspaces: fleetWorkspaces(8) })
   w.engine.panelEnter('p1')
-  w.engine.setUi({ view: 'detail', stageId: 'ssh:node-00', diag: { hostId: 'ssh:node-00', kind: 'procs' } })
-  const testP = w.engine.testHost('ssh:node-01')
+  w.engine.setUi({ view: 'detail', stageId: 'wsl:node-00', diag: { hostId: 'wsl:node-00', kind: 'procs' } })
+  w.engine.sampleNow(['wsl:node-01'])
   await w.clock.advance(5000)
-  const testRes = await testP
-  assert.equal(testRes.ok, true)
   assert.ok(FakeTransport.maxRunning <= 4)
 
   const ac = new AbortController()
@@ -1159,7 +1122,7 @@ test('devmon.prefs.v5 & v4 migration ignores synchronous re-entrant onSettingsCh
   assert.equal(w5.engine.prefs.power.profile, 'eco', 'migrated v5 power.profile is not overwritten by re-entrant echo')
   assert.equal(w5.engine.prefs.statusBar.enabled, true, 'migrated v5 statusBar.enabled is not overwritten by stale echo')
   assert.equal(w5.engine.prefs.display.tempUnit, 'F')
-  assert.deepEqual(w5.engine.prefs.hosts.overrides, { 'runtime:Ubuntu': { sshHost: 'ubuntu' } })
+  assert.deepEqual(w5.engine.prefs.hosts.overrides, {})
   await w5.engine.stop()
 
   const realV1Fixture = {
@@ -1211,8 +1174,8 @@ test('devmon.prefs.v5 & v4 migration ignores synchronous re-entrant onSettingsCh
   assert.equal(w.engine.prefs.statusBar.fields.gpuTemp, false)
   assert.deepEqual(w.engine.prefs.hosts.pinnedIds, ['custom:db-box'])
   assert.deepEqual(w.engine.prefs.hosts.hiddenIds, ['ssh:legacy-hidden'])
-  assert.deepEqual(w.engine.prefs.hosts.overrides, { local: { alias: 'Workstation' }, 'runtime:Ubuntu': { sshHost: 'ubuntu' } })
-  assert.deepEqual(w.engine.prefs.hosts.customSshHosts, [{ id: 'custom:db-box', alias: 'db-box', sshHost: 'ops@10.0.1.5' }])
+  assert.deepEqual(w.engine.prefs.hosts.overrides, { local: { alias: 'Workstation' } })
+  assert.ok(!('customSshHosts' in w.engine.prefs.hosts))
 
   // After migration finishes, legitimate user setting changes still apply normally
   w.settings.set('powerProfile', 'eco')
@@ -1376,23 +1339,22 @@ test('remote SSH RTT deducts remote script execution time (exect/execms/execup),
     storageSet: async () => {},
     settingsGet: async () => undefined,
     settingsSet: async () => {},
-    listWorkspaces: async () => [ws('u1', 'ssh:ubuntu-lan')],
+    listWorkspaces: async () => [ws('u1', 'wsl:ubuntu-lan')],
     listAgents: async () => [],
     focusedWorkspace: async () => null,
     notify: async () => {},
     statusBarUpdate: async () => true,
     post: () => {},
     local: async () => local,
-    wslDistros: async () => [],
+    wslDistros: async () => ['ubuntu-lan'],
     orcaDiscovery: async () => ({ localName: null, environments: [], sshHosts: [] }),
-    sshConfigAliases: async () => [],
     remote: () => new RemoteCollector(transport),
     basic: async () => ({ ok: false, message: 'unused' })
   })
 
   await engine.start()
   engine.panelEnter('p1')
-  const host = () => engine.snapshot().hosts.find((h) => h.id === 'ssh:ubuntu-lan')!
+  const host = () => engine.snapshot().hosts.find((h) => h.id === 'wsl:ubuntu-lan')!
 
   // Tick 1 (@@exect + hadSleep)
   await clock.advance(200)
@@ -1404,7 +1366,7 @@ test('remote SSH RTT deducts remote script execution time (exect/execms/execup),
   assert.equal(host().info?.cores, 16)
 
   // Tick 2 (steady-state @@exect)
-  engine.sampleNow(['ssh:ubuntu-lan'])
+  engine.sampleNow(['wsl:ubuntu-lan'])
   await clock.advance(200)
   assert.equal(scripts.length, 2)
   assert.ok(!scripts[1].includes('s osrelease'), 'tick 2 skips static host metadata')
@@ -1415,19 +1377,19 @@ test('remote SSH RTT deducts remote script execution time (exect/execms/execup),
   assert.equal(host().info?.hostname, 'ubuntu-lan')
 
   // Tick 3 (clock jitter lower bound)
-  engine.sampleNow(['ssh:ubuntu-lan'])
+  engine.sampleNow(['wsl:ubuntu-lan'])
   await clock.advance(200)
   assert.equal(host().metrics?.rttMs, 1, 'clamped to 1 ms lower bound when remoteExecMs >= out.ms')
   assert.equal(host().metrics?.sampleMs, 45)
 
   // Tick 4 (execup fallback + remote reboot detected)
-  engine.sampleNow(['ssh:ubuntu-lan'])
+  engine.sampleNow(['wsl:ubuntu-lan'])
   await clock.advance(200)
   assert.equal(host().metrics?.rttMs, 13, 'BusyBox execup fallback computes 53 - 40 = 13 ms')
   assert.equal(host().metrics?.sampleMs, 53)
 
   // Tick 5 (post-reboot refreshes staticInfo)
-  engine.sampleNow(['ssh:ubuntu-lan'])
+  engine.sampleNow(['wsl:ubuntu-lan'])
   await clock.advance(200)
   assert.equal(scripts.length, 5)
   assert.ok(scripts[4].includes('s osrelease'), 'post-reboot tick automatically re-queries staticInfo')
@@ -1435,7 +1397,7 @@ test('remote SSH RTT deducts remote script execution time (exect/execms/execup),
   assert.equal(host().metrics?.rttMs, 12)
 
   // Tick 6 (remoteExecMs == null fallback)
-  engine.sampleNow(['ssh:ubuntu-lan'])
+  engine.sampleNow(['wsl:ubuntu-lan'])
   await clock.advance(200)
   assert.equal(host().metrics?.rttMs, 182, 'without remoteExecMs, rttMs falls back to end-to-end sample duration')
   assert.equal(host().metrics?.sampleMs, null, 'without remoteExecMs, sampleMs stays null so UI does not mislabel total sample as RTT')
@@ -1443,37 +1405,121 @@ test('remote SSH RTT deducts remote script execution time (exect/execms/execup),
   await engine.stop()
 })
 
-test('sshTimingTitle: distinguishes deducted RTT + sample duration from fallback total sample duration', () => {
-  const prevLocale = panelState.locale
-  const makeHost = (rttMs: number | null, sampleMs?: number | null): HostView => ({
-    id: 'ssh:box',
-    kind: 'ssh',
-    name: 'box',
-    status: 'full',
-    caps: defaultCaps('ssh'),
-    info: null,
-    metrics: metrics({ rttMs, ...(sampleMs !== undefined ? { sampleMs } : {}) }),
-    lastSeen: 1,
-    error: null,
-    retryInSec: null,
-    agents: [],
-    workspaces: [],
-    period: 15,
-    custom: false,
-    sshHost: 'box'
-  })
-  try {
-    panelState.locale = 'zh-CN'
-    assert.equal(sshTimingTitle(makeHost(12, 55)), 'SSH 往返 12 ms · 采样 55 ms')
-    assert.equal(sshTimingTitle(makeHost(182, null)), 'SSH 采样 182 ms')
-    assert.equal(sshTimingTitle(makeHost(182)), 'SSH 采样 182 ms')
-    assert.equal(sshTimingTitle(makeHost(null, null)), '')
+test('background residents are staggered, retain ring on failed discovery, and clear on valid empty', async () => {
+  const paired = ['RemoteBox1', 'RemoteBox2'].map((name) => ({ id: name, name }))
+  const w = await world({ orcaDiscovery: { localName: null, environments: paired, sshHosts: [] } })
+  const e = w.engine
+  const id = 'runtime:RemoteBox1'
+  const second = 'runtime:RemoteBox2'
+  await w.clock.advance(1200)
+  assert.equal(e.hosts.get(id)?.view.status, 'basic')
+  assert.equal(e.hosts.get(second)?.view.status, 'probing')
+  await w.clock.advance(31_000)
+  assert.equal(e.hosts.get(second)?.view.period, 30)
+  assert.equal(e.focusSlot(2), second)
+  assert.equal(e.ui.stageId, second)
+  const history = e.hostHistory(id)
+  assert.equal(history.t.length, 2)
+  e.deps.orcaDiscovery = async () => { throw new Error('timeout') }
+  await e.discover()
+  assert.deepEqual(e.hostHistory(id), history)
+  assert.equal(e.hosts.get(id)?.view.status, 'basic')
+  await e.setPref('statusBar.multi', false)
+  assert.equal(e.hosts.get(id)?.view.period, null)
+  e.deps.orcaDiscovery = async () => ({ localName: null, environments: [], sshHosts: [] })
+  await e.discover()
+  assert.equal(e.hosts.has(id), false)
+  await e.stop()
+})
 
-    panelState.locale = 'en-US'
-    assert.equal(sshTimingTitle(makeHost(12, 55)), 'SSH RTT 12 ms · Sample 55 ms')
-    assert.equal(sshTimingTitle(makeHost(182, null)), 'SSH sample 182 ms')
-    assert.equal(sshTimingTitle(makeHost(null, null)), '')
-  } finally {
-    panelState.locale = prevLocale
-  }
+test('a transient status bar refusal retries unchanged payload after backoff', async () => {
+  const w = await world()
+  await w.clock.advance(500)
+  let attempts = 0
+  w.engine.deps.statusBarUpdate = async (item) => item.id === 'devmon-summary' && ++attempts < 3 ? 'retry' : true
+  await w.engine.setPref('statusBar.fields.memory', false)
+  await w.clock.advance(900)
+  await w.engine.updateStatusBar()
+  assert.equal(attempts, 1)
+  await w.clock.advance(2200)
+  assert.equal(attempts, 3)
+  await w.engine.updateStatusBar()
+  assert.equal(attempts, 3)
+  assert.equal(w.engine.statusBarSupported, true)
+  await w.engine.stop()
+})
+
+test('HUD subscriptions maintain sampling without consuming pending panel data', async () => {
+  const w = await world({ workspaces: [ws('a', 'wsl:prod')], settings: { statusBarEnabled: false } })
+  const e = w.engine
+  assert.equal(e.isUiActive(), false)
+  e.setHudSubscribers(1)
+  await w.clock.advance(2600)
+  const seq = e.seq
+  assert.equal(e.hudPayload().devices.length, 2)
+  assert.equal(e.seq, seq)
+  assert.doesNotMatch(JSON.stringify(e.hudPayload()), /agents|workspaces|procs|sshHost/)
+  assert.ok(e.delta().points.local.t.length)
+  e.setHudSubscribers(0)
+  assert.equal(e.isUiActive(), false)
+  await e.stop()
+})
+
+test('opaque SSH labels and deployment metadata cannot activate an additional transport', async () => {
+  const w = await world({
+    workspaces: [ws('ws', 'ssh:opaque')],
+    orcaDiscovery: { localName: null, sshHosts: [{ id: 'opaque', name: 'untrusted' }], environments: [{ id: 'paired', name: 'paired', sshTargetId: 'opaque' }] }
+  })
+  assert.equal(w.engine.hosts.has('ssh:opaque'), false)
+  const target = w.engine.hosts.get('runtime:paired')!
+  assert.equal(target.transport, 'basic')
+  await w.clock.advance(2000)
+  assert.equal(w.transports.size, 0)
+  assert.equal(target.transport, 'basic')
+  await w.engine.stop()
+})
+
+test('NVIDIA failures expire the old value and temperature', async () => {
+  let ok = true
+  const gate = new NvidiaGate(async () => ({ code: ok ? 0 : 1, stdout: 'RTX, 40, 0, 1024, 51, 10, 99', stderr: '', ms: 1, timedOut: false, missing: false }))
+  assert.equal((await gate.read(100, false, true, false))?.util, 40)
+  ok = false
+  assert.equal((await gate.read(30_100, false, true, false))?.tempC, 51)
+  assert.equal(await gate.read(90_100, false, true, false), null)
+})
+
+test('paired machines upgrade, fall back and recover without mixing process and system CPU', async () => {
+  let connected = true
+  let samples = 0
+  const id = 'runtime:saved'
+  const w = await world({
+    orcaDiscovery: { localName: null, environments: [{ id: 'saved', name: 'Cloud', endpoint: 'ws://127.0.0.1:16768' }], sshHosts: [] },
+    monitor: async (env) => {
+      assert.equal(env.endpoint, 'ws://127.0.0.1:16768')
+      return connected ? {
+        info: { osLabel: 'Windows 11', cpuModel: 'CPU', cores: 2 },
+        caps: { ...defaultCaps('paired'), transport: 'monitor-agent', os: 'win32' },
+        metrics: metrics({ at: 1_700_000_000_000 + ++samples, cpu: 55 })
+      } : null
+    }
+  })
+  w.engine.panelEnter('paired')
+  await w.clock.advance(3000)
+  const view = () => w.engine.snapshot().hosts.find(h => h.id === id)!
+  assert.equal(view().status, 'full')
+  assert.equal(w.engine.hudPayload().devices[1].cpu, 55)
+  assert.ok(w.sb.some(s => s.text?.includes('C:55%')))
+  connected = false
+  w.engine.sampleNow([id])
+  await w.clock.advance(2000)
+  assert.equal(view().status, 'basic')
+  assert.equal(view().metrics?.cpu, null)
+  assert.equal(view().metrics?.disks.length, 0)
+  assert.ok(w.engine.hostHistory(id).cpu.every(n => n == null))
+  connected = true
+  w.engine.sampleNow([id])
+  await w.clock.advance(2000)
+  assert.equal(view().status, 'full')
+  assert.equal(w.engine.hudPayload().devices[1].cpu, 55)
+  await w.engine.stop()
 })

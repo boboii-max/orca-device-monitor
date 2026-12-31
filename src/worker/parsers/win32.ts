@@ -72,7 +72,7 @@ export function winProcRows(prev: WinProcSample[], cur: WinProcSample[], dtSec: 
     .map((p) => {
       const b = before.get(p.pid)
       const cpu = b != null && dtSec > 0 ? Math.max(0, ((p.cpuSec - b) / dtSec / Math.max(1, cores)) * 100) : 0
-      return { pid: p.pid, name: p.name, cpu: Math.round(cpu * 10) / 10, rssMiB: Math.round(p.ws / 1024 ** 2), cmd: p.path || p.name }
+      return { pid: p.pid, name: p.name, cpu: Math.min(100, Math.round(cpu * 10) / 10), rssMiB: Math.round(p.ws / 1024 ** 2), cmd: p.path || p.name }
     })
     .sort((a, b) => b.cpu - a.cpu || b.rssMiB - a.rssMiB)
     .slice(0, limit)
